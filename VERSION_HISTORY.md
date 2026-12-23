@@ -7,6 +7,14 @@
 - 查看某次提交详情：`git show <commit>`
 - 新记录继续置顶，默认控制在 3–5 条短 bullet；原始测试日志、命令输出和长证据写入专项 evidence 文档或交由 Git 保存。
 
+## 2026-12-23 / v2.1.35-test / Antigravity — Agent 衣橱前端（Muse 空间 / Dot Site）设计与实现
+
+- 新增设计文档 `docs/designs/agent-wardrobe-frontend.md`、领域字典生成脚本 `scripts/generate-agent-wardrobe-catalog.mjs`（根目录 `package.json` 增 `catalog:agent-wardrobe:generate` / `:check`）及独立共享前端 `apps/agent-wardrobe/`（Vite 6 + React 18 + TS strict + React Query + lucide-react，根目录 `tsconfig.json` 已排除该目录）。两端共用一套代码，通过构建时模式切换 `mock` / `muse`（`./actions`）/ `dot`（`/api/actions`），含 4 Tab（今日/衣橱/搭配/种草）、完整属性编辑与删除、设置 Sheet（Muse Token 只写不读）以及 `README.md` / `MUSE_INTEGRATION.md` / `DOT_INTEGRATION.md`。
+- 动效与规范：本机未安装 `apple-design` Skill（仅存在 `impeccable` 与 `mmx-cli`），动效按 `src/lib/motion-tokens.ts` 数值（120/220/320ms，`cubic-bezier(0.2, 0.8, 0.2, 1)`）与 `prefers-reduced-motion` / `prefers-reduced-transparency` 降级执行。
+- 独立只读视觉验证（冻结 SHA `60ddb757`，独立审查 worktree，仅提供规范、真实截图基线与生成截图）：结论「有条件通过」（0 P0、2 P1、7 P2、6 P3）。已修复全部 P1（Toast 下移至底栏上方并改为浅色毛玻璃胶囊+关闭按钮+错误 `role="alert"`、高频控件补足 `≥44px` 热区）与确认 P2/高收益 P3（内联错误去重、色卡与只读温度条、edges 对比度提升至 >5.0:1、弹层焦点圈与月历/进度条 ARIA、进度条 `scaleX`、桌面端详情双栏、`removePlan` 二次确认、去主标题版本号、主网格同步 `待确认` 角标、精简拼图噪点）。
+- 验证：`catalog:agent-wardrobe:check`、根目录 `typecheck`、子项目 `typecheck`、`vitest`（7/7）、`build:muse` / `build:dot` / `build:mock`、Impeccable 静态检测（0 项）与 Playwright `390×844` / `1280×800` 全量回归（0 console/page error、0 溢出、编辑读回/删除/打包打勾/种草转入衣橱/故障保留草稿 5/5 通过）均已通过；不递增 App 版本号，不构建 APK。
+- 风险 Medium（独立新增前端与设计文档，不影响既有 App 运行时、API、共享字典或 APK）；未验证项：真实 Muse 空间后端 `200/401` 直连与 Token 存储、真实 Dot Site Worker 部署与消息回发、服务器 actions 接口实现、真机/360px/130% 字号与真实照片。
+
 ## 2026-07-28 / v2.1.35-test / Codex — Wardora P5-B 居中确认框圆角收口
 
 - `MotionSheet` 的居中 / 非 bottom 分支由 `16px` 收口到 UI 规范 `--ui-radius-card`（`28px`）；bottom sheet 继续保留 `rounded-t-2xl`，不改动效、接口、按钮或信息结构。

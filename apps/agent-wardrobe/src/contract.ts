@@ -1,0 +1,684 @@
+import {
+  CATEGORY_LABELS,
+  COLOR_CATALOG,
+  GARMENT_STATUS_LABELS,
+  SEASON_LABELS,
+  STYLE_LABELS,
+  SUBCATEGORY_LABELS,
+  WISHLIST_STATUS_LABELS,
+} from './generated/catalog';
+
+export type DataMode = 'mock' | 'muse' | 'dot';
+
+export type ColorInfo =
+  | { mode: 'single'; primary: string }
+  | { mode: 'main_with_accent'; primary: string; accents: string[] }
+  | { mode: 'multicolor'; primaries: string[] };
+
+export type ColorMode = ColorInfo['mode'];
+
+export interface TemperatureRange {
+  minC?: number;
+  maxC?: number;
+}
+
+export type GarmentStatus = 'active' | 'laundry' | 'repair' | 'archived';
+export type WishlistStatus = 'interested' | 'rejected' | 'archived' | 'purchased';
+export type WishlistVerdict = 'worth_buying' | 'consider' | 'not_recommended' | 'unknown';
+export type OutfitSource = 'ai_generated' | 'real_photo';
+export type PlanRole = 'primary' | 'backup';
+export type PlanStatus = 'planned' | 'worn' | 'skipped';
+
+export interface ImageRef {
+  assetId: string;
+  thumbUrl: string;
+  originalUrl: string;
+  expiresAt: string;
+  isPrimary: boolean;
+}
+
+export interface ClosetLocation {
+  id: string;
+  name: string;
+  note?: string;
+  sortOrder: number;
+}
+
+export interface GarmentStyleAdvice {
+  summary: string;
+  scenes: string[];
+  pairingTips: string[];
+  avoidTips: string[];
+  generatedAt: string;
+}
+
+export interface Garment {
+  id: string;
+  revision: number;
+  name: string;
+  category: string;
+  subcategory?: string;
+  colors: ColorInfo;
+  seasons: string[];
+  styles: string[];
+  formality?: number;
+  warmth?: number;
+  temperatureRange?: TemperatureRange;
+  material?: string;
+  fitNotes?: string;
+  notes?: string;
+  price?: number;
+  productUrl?: string;
+  locationId: string;
+  status: GarmentStatus;
+  wornDates: string[];
+  images: ImageRef[];
+  aiStyleAdvice?: GarmentStyleAdvice;
+  needsReview?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GarmentPatch {
+  name?: string;
+  category?: string;
+  subcategory?: string | null;
+  colors?: ColorInfo;
+  seasons?: string[];
+  styles?: string[];
+  temperatureRange?: TemperatureRange | null;
+  locationId?: string;
+  status?: GarmentStatus;
+  material?: string | null;
+  price?: number | null;
+  notes?: string | null;
+}
+
+export interface GarmentFilter {
+  query?: string;
+  category?: string;
+  color?: string;
+  season?: string;
+  status?: GarmentStatus;
+  locationId?: string;
+}
+
+export interface GarmentStats {
+  total: number;
+  laundry: number;
+  repair: number;
+  archived: number;
+}
+
+export interface WishlistAssessment {
+  score?: number;
+  verdict: WishlistVerdict;
+  summary: string;
+  matchReasons: string[];
+  conflictReasons: string[];
+  similarOwnedItemIds: string[];
+  suggestedOutfits: Array<{
+    title: string;
+    itemIds: string[];
+    reason: string;
+  }>;
+  generatedAt: string;
+}
+
+export interface WishlistItem {
+  id: string;
+  revision: number;
+  name: string;
+  category: string;
+  subcategory?: string;
+  colors: ColorInfo;
+  seasons: string[];
+  styles: string[];
+  temperatureRange?: TemperatureRange;
+  material?: string;
+  notes?: string;
+  price?: number;
+  productUrl?: string;
+  status: WishlistStatus;
+  images: ImageRef[];
+  assessment?: WishlistAssessment;
+  convertedGarmentId?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface WishlistPatch {
+  name?: string;
+  category?: string;
+  subcategory?: string | null;
+  colors?: ColorInfo;
+  seasons?: string[];
+  styles?: string[];
+  temperatureRange?: TemperatureRange | null;
+  material?: string | null;
+  price?: number | null;
+  notes?: string | null;
+}
+
+export interface WishlistFilter {
+  status?: WishlistStatus;
+  verdict?: WishlistVerdict;
+}
+
+export interface SavedOutfit {
+  id: string;
+  revision: number;
+  name: string;
+  scene: string;
+  source: OutfitSource;
+  coverImage: ImageRef | null;
+  itemIds: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface PlanEntry {
+  id: string;
+  revision: number;
+  date: string;
+  role: PlanRole;
+  status: PlanStatus;
+  title: string;
+  scene?: string;
+  outfitId?: string;
+  itemIds: string[];
+  notes?: string;
+  updatedAt: string;
+}
+
+export interface PackingListItem {
+  id: string;
+  garmentId?: string;
+  label: string;
+  day?: string;
+  category?: string;
+  checked: boolean;
+}
+
+export interface PackingList {
+  tripSlug: string;
+  title: string;
+  dates: string;
+  locationSummary: string;
+  revision: number;
+  items: PackingListItem[];
+  updatedAt: string;
+}
+
+export interface WeatherSummary {
+  city: string;
+  condition: string;
+  tempC: number;
+  minC: number;
+  maxC: number;
+}
+
+export interface LatestPush {
+  id: string;
+  title: string;
+  text: string;
+  collageImage?: ImageRef | null;
+  itemIds: string[];
+  outfitId?: string;
+  at: string;
+}
+
+export interface TodayView {
+  date: string;
+  weather: WeatherSummary | null;
+  primary: PlanEntry | null;
+  backups: PlanEntry[];
+  worn: PlanEntry | null;
+  nextTrip: {
+    tripSlug: string;
+    title: string;
+    dates: string;
+    locationSummary: string;
+    checked: number;
+    total: number;
+  } | null;
+  latestPush: LatestPush | null;
+  syncVersion: number;
+}
+
+export interface ConnectionStatus {
+  mode: DataMode;
+  connected: boolean;
+  wardrobeAlias?: string;
+  scopes: string[];
+  syncVersion: number;
+  lastSyncedAt: string;
+}
+
+export interface SyncVersionResponse {
+  syncVersion: number;
+  updatedAt: string;
+}
+
+export type ErrorCode =
+  | 'not_connected'
+  | 'not_found'
+  | 'revision_conflict'
+  | 'validation'
+  | 'server'
+  | 'network';
+
+export interface ActionErrorPayload {
+  code: ErrorCode;
+  message: string;
+  current?: unknown;
+}
+
+export class ActionError extends Error {
+  readonly code: ErrorCode;
+  readonly current?: unknown;
+
+  constructor(code: ErrorCode, message: string, current?: unknown) {
+    super(message);
+    this.name = 'ActionError';
+    this.code = code;
+    this.current = current;
+  }
+}
+
+export interface ListGarmentsResult {
+  items: Garment[];
+  nextCursor: string | null;
+  total: number;
+  stats: GarmentStats;
+  syncVersion: number;
+}
+
+export interface ListWishlistResult {
+  items: WishlistItem[];
+  total: number;
+  syncVersion: number;
+}
+
+export interface DataSource {
+  readonly mode: DataMode;
+  getSyncVersion: () => Promise<SyncVersionResponse>;
+  getToday: (args?: { date?: string }) => Promise<TodayView>;
+  listGarments: (args?: {
+    filter?: GarmentFilter;
+    cursor?: string | null;
+    limit?: number;
+  }) => Promise<ListGarmentsResult>;
+  getGarment: (args: { id: string }) => Promise<Garment>;
+  listLocations: () => Promise<{ items: ClosetLocation[]; syncVersion: number }>;
+  listOutfits: (args?: { source?: 'all' | OutfitSource }) => Promise<{
+    items: SavedOutfit[];
+    syncVersion: number;
+  }>;
+  getOutfit: (args: { id: string }) => Promise<SavedOutfit>;
+  listPlans: (args: { month: string }) => Promise<{
+    month: string;
+    items: PlanEntry[];
+    syncVersion: number;
+  }>;
+  listPackingLists: () => Promise<{ items: PackingList[]; syncVersion: number }>;
+  getPackingList: (args: { tripSlug: string }) => Promise<PackingList>;
+  listWishlist: (args?: { filter?: WishlistFilter }) => Promise<ListWishlistResult>;
+  getWishlistItem: (args: { id: string }) => Promise<WishlistItem>;
+  getConnectionStatus: () => Promise<ConnectionStatus>;
+
+  updateGarment: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+    patch: GarmentPatch;
+  }) => Promise<{ item: Garment; syncVersion: number }>;
+  deleteGarment: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ deletedId: string; syncVersion: number }>;
+  setPrimaryImage: (args: {
+    garmentId: string;
+    assetId: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ item: Garment; syncVersion: number }>;
+  deleteGarmentImage: (args: {
+    garmentId: string;
+    assetId: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ item: Garment; syncVersion: number }>;
+  adoptRecommendation: (args: {
+    date: string;
+    planId?: string;
+    title: string;
+    scene?: string;
+    itemIds: string[];
+    outfitId?: string;
+    clientMutationId: string;
+  }) => Promise<{ plan: PlanEntry; syncVersion: number }>;
+  markWorn: (args: {
+    date: string;
+    planId?: string;
+    garmentIds?: string[];
+    outfitId?: string;
+    expectedRevision?: number;
+    clientMutationId: string;
+  }) => Promise<{ plan: PlanEntry; syncVersion: number }>;
+  cancelWorn: (args: {
+    date: string;
+    planId: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ plan: PlanEntry; syncVersion: number }>;
+  swapBackup: (args: {
+    date: string;
+    backupPlanId: string;
+    expectedRevision?: number;
+    clientMutationId: string;
+  }) => Promise<{ primary: PlanEntry; backups: PlanEntry[]; syncVersion: number }>;
+  removePlan: (args: {
+    planId: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ deletedId: string; syncVersion: number }>;
+  togglePackingItem: (args: {
+    tripSlug: string;
+    itemId: string;
+    checked: boolean;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ list: PackingList; syncVersion: number }>;
+  updateOutfit: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+    patch: { name?: string; scene?: string };
+  }) => Promise<{ item: SavedOutfit; syncVersion: number }>;
+  deleteOutfit: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ deletedId: string; syncVersion: number }>;
+  updateWishlistItem: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+    patch: WishlistPatch;
+  }) => Promise<{ item: WishlistItem; syncVersion: number }>;
+  setWishlistStatus: (args: {
+    id: string;
+    status: WishlistStatus;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ item: WishlistItem; createdGarment?: Garment; syncVersion: number }>;
+  deleteWishlistItem: (args: {
+    id: string;
+    expectedRevision: number;
+    clientMutationId: string;
+  }) => Promise<{ deletedId: string; syncVersion: number }>;
+  saveConnectionToken?: (args: {
+    token: string;
+    clientMutationId: string;
+  }) => Promise<{ status: ConnectionStatus }>;
+}
+
+const COLOR_LABEL_MAP = new Map<string, string>(
+  COLOR_CATALOG.map((entry) => [entry.value, entry.value]),
+);
+
+export const VERDICT_LABELS: Record<WishlistVerdict, string> = {
+  worth_buying: '建议买',
+  consider: '再想想',
+  not_recommended: '不建议',
+  unknown: '待评估',
+};
+
+export function getCategoryLabel(category: string): string {
+  return CATEGORY_LABELS[category] ?? category;
+}
+
+export function getSubcategoryLabel(subcategory?: string): string {
+  if (!subcategory) return '';
+  return SUBCATEGORY_LABELS[subcategory] ?? subcategory;
+}
+
+export function getColorLabel(color: string): string {
+  return COLOR_LABEL_MAP.get(color) ?? color;
+}
+
+export function getSeasonLabel(season: string): string {
+  return SEASON_LABELS[season] ?? season;
+}
+
+export function getStyleLabel(style: string): string {
+  return STYLE_LABELS[style] ?? style;
+}
+
+export function getGarmentStatusLabel(status: GarmentStatus): string {
+  return GARMENT_STATUS_LABELS[status] ?? status;
+}
+
+export function getWishlistStatusLabel(status: WishlistStatus): string {
+  return WISHLIST_STATUS_LABELS[status] ?? status;
+}
+
+export function getPrimaryColorValues(colors: ColorInfo): string[] {
+  if (colors.mode === 'single') return [colors.primary];
+  if (colors.mode === 'main_with_accent') return [colors.primary, ...colors.accents];
+  return [...colors.primaries];
+}
+
+export function formatColorSummary(colors: ColorInfo): string {
+  if (colors.mode === 'single') return getColorLabel(colors.primary);
+  if (colors.mode === 'main_with_accent') {
+    const accents = colors.accents.map(getColorLabel).join('、');
+    return accents ? `${getColorLabel(colors.primary)}配${accents}` : getColorLabel(colors.primary);
+  }
+  return colors.primaries.map(getColorLabel).join(' / ');
+}
+
+export function formatTempRange(range?: TemperatureRange): string {
+  if (!range) return '';
+  const hasMin = typeof range.minC === 'number';
+  const hasMax = typeof range.maxC === 'number';
+  if (hasMin && hasMax) return `${range.minC}–${range.maxC}°C`;
+  if (hasMin) return `≥${range.minC}°C`;
+  if (hasMax) return `≤${range.maxC}°C`;
+  return '';
+}
+
+export function formatPrice(price?: number): string {
+  if (typeof price !== 'number' || !Number.isFinite(price)) return '';
+  return `¥${price.toLocaleString('zh-CN', { maximumFractionDigits: 0 })}`;
+}
+
+export function extractDomain(url?: string): string {
+  if (!url) return '';
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+export interface AttributeDraft {
+  name: string;
+  category: string;
+  subcategory: string;
+  colors: ColorInfo;
+  seasons: string[];
+  styles: string[];
+  minC: string;
+  maxC: string;
+  locationId: string;
+  status: GarmentStatus;
+  material: string;
+  price: string;
+  notes: string;
+}
+
+export function garmentToDraft(item: Garment): AttributeDraft {
+  return {
+    name: item.name,
+    category: item.category,
+    subcategory: item.subcategory ?? '',
+    colors: cloneColorInfo(item.colors),
+    seasons: [...item.seasons],
+    styles: [...item.styles],
+    minC: typeof item.temperatureRange?.minC === 'number' ? String(item.temperatureRange.minC) : '',
+    maxC: typeof item.temperatureRange?.maxC === 'number' ? String(item.temperatureRange.maxC) : '',
+    locationId: item.locationId,
+    status: item.status,
+    material: item.material ?? '',
+    price: typeof item.price === 'number' ? String(item.price) : '',
+    notes: item.notes ?? '',
+  };
+}
+
+export function wishlistToDraft(item: WishlistItem): AttributeDraft {
+  return {
+    name: item.name,
+    category: item.category,
+    subcategory: item.subcategory ?? '',
+    colors: cloneColorInfo(item.colors),
+    seasons: [...item.seasons],
+    styles: [...item.styles],
+    minC: typeof item.temperatureRange?.minC === 'number' ? String(item.temperatureRange.minC) : '',
+    maxC: typeof item.temperatureRange?.maxC === 'number' ? String(item.temperatureRange.maxC) : '',
+    locationId: '',
+    status: 'active',
+    material: item.material ?? '',
+    price: typeof item.price === 'number' ? String(item.price) : '',
+    notes: item.notes ?? '',
+  };
+}
+
+export function cloneColorInfo(colors: ColorInfo): ColorInfo {
+  if (colors.mode === 'single') return { mode: 'single', primary: colors.primary };
+  if (colors.mode === 'main_with_accent') {
+    return { mode: 'main_with_accent', primary: colors.primary, accents: [...colors.accents] };
+  }
+  return { mode: 'multicolor', primaries: [...colors.primaries] };
+}
+
+function sameStringArray(a: string[], b: string[]): boolean {
+  if (a.length !== b.length) return false;
+  return a.every((item, idx) => item === b[idx]);
+}
+
+function sameColorInfo(a: ColorInfo, b: ColorInfo): boolean {
+  if (a.mode !== b.mode) return false;
+  if (a.mode === 'single' && b.mode === 'single') return a.primary === b.primary;
+  if (a.mode === 'main_with_accent' && b.mode === 'main_with_accent') {
+    return a.primary === b.primary && sameStringArray(a.accents, b.accents);
+  }
+  if (a.mode === 'multicolor' && b.mode === 'multicolor') {
+    return sameStringArray(a.primaries, b.primaries);
+  }
+  return false;
+}
+
+function parseOptionalNumber(raw: string): number | undefined {
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = Number(trimmed);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function buildTempRange(minRaw: string, maxRaw: string): TemperatureRange | null {
+  const minC = parseOptionalNumber(minRaw);
+  const maxC = parseOptionalNumber(maxRaw);
+  if (minC === undefined && maxC === undefined) return null;
+  const range: TemperatureRange = {};
+  if (minC !== undefined) range.minC = minC;
+  if (maxC !== undefined) range.maxC = maxC;
+  return range;
+}
+
+function sameTempRange(a: TemperatureRange | null, b: TemperatureRange | null): boolean {
+  if (a === null && b === null) return true;
+  if (a === null || b === null) return false;
+  return a.minC === b.minC && a.maxC === b.maxC;
+}
+
+export function buildCommonPatch(initial: AttributeDraft, draft: AttributeDraft): WishlistPatch {
+  const patch: WishlistPatch = {};
+  const name = draft.name.trim();
+  if (name !== initial.name.trim()) patch.name = name;
+  if (draft.category !== initial.category) patch.category = draft.category;
+  if (draft.subcategory !== initial.subcategory) {
+    patch.subcategory = draft.subcategory ? draft.subcategory : null;
+  }
+  if (!sameColorInfo(initial.colors, draft.colors)) {
+    patch.colors = cloneColorInfo(draft.colors);
+  }
+  const initSeasons = [...initial.seasons].sort();
+  const nextSeasons = [...draft.seasons].sort();
+  if (!sameStringArray(initSeasons, nextSeasons)) patch.seasons = [...draft.seasons];
+
+  const initStyles = [...initial.styles].sort();
+  const nextStyles = [...draft.styles].sort();
+  if (!sameStringArray(initStyles, nextStyles)) patch.styles = [...draft.styles];
+
+  const initTemp = buildTempRange(initial.minC, initial.maxC);
+  const nextTemp = buildTempRange(draft.minC, draft.maxC);
+  if (!sameTempRange(initTemp, nextTemp)) patch.temperatureRange = nextTemp;
+
+  const initMaterial = initial.material.trim();
+  const nextMaterial = draft.material.trim();
+  if (nextMaterial !== initMaterial) patch.material = nextMaterial ? nextMaterial : null;
+
+  const initPrice = parseOptionalNumber(initial.price);
+  const nextPrice = parseOptionalNumber(draft.price);
+  if (nextPrice !== initPrice) patch.price = nextPrice ?? null;
+
+  const initNotes = initial.notes.trim();
+  const nextNotes = draft.notes.trim();
+  if (nextNotes !== initNotes) patch.notes = nextNotes ? nextNotes : null;
+
+  return patch;
+}
+
+export function buildGarmentPatch(initial: AttributeDraft, draft: AttributeDraft): GarmentPatch {
+  const patch: GarmentPatch = { ...buildCommonPatch(initial, draft) };
+  if (draft.locationId !== initial.locationId) patch.locationId = draft.locationId;
+  if (draft.status !== initial.status) patch.status = draft.status;
+  return patch;
+}
+
+export function buildWishlistPatch(initial: AttributeDraft, draft: AttributeDraft): WishlistPatch {
+  return buildCommonPatch(initial, draft);
+}
+
+export function validateAttributeDraft(draft: AttributeDraft): string | null {
+  const name = draft.name.trim();
+  if (!name) return '请填写名称';
+  if (name.length > 60) return '名称请控制在 60 字以内';
+  if (draft.colors.mode === 'main_with_accent' && draft.colors.accents.length > 2) {
+    return '辅色最多选择 2 个';
+  }
+  if (draft.colors.mode === 'multicolor' && (draft.colors.primaries.length < 2 || draft.colors.primaries.length > 3)) {
+    return '多色模式请选择 2 到 3 个主色';
+  }
+  const minC = parseOptionalNumber(draft.minC);
+  const maxC = parseOptionalNumber(draft.maxC);
+  if (draft.minC.trim() && (minC === undefined || minC < -20 || minC > 40)) {
+    return '最低适穿温度请在 -20°C 到 40°C 之间';
+  }
+  if (draft.maxC.trim() && (maxC === undefined || maxC < -20 || maxC > 40)) {
+    return '最高适穿温度请在 -20°C 到 40°C 之间';
+  }
+  if (minC !== undefined && maxC !== undefined && minC > maxC) {
+    return '最低温度不能高于最高温度';
+  }
+  if (draft.price.trim()) {
+    const p = parseOptionalNumber(draft.price);
+    if (p === undefined || p < 0) return '价格请填写不小于 0 的数字';
+  }
+  if (draft.material.trim().length > 40) return '材质请控制在 40 字以内';
+  if (draft.notes.trim().length > 200) return '备注请控制在 200 字以内';
+  return null;
+}

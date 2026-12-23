@@ -35,6 +35,8 @@
     "docs:ui-spec:check": "node scripts/generate-ui-spec-preview.mjs --check",
     "catalog:miniprogram:generate": "npm run build --workspace @wardrobe/domain-catalog && node scripts/generate-miniprogram-catalogs.mjs",
     "catalog:miniprogram:check": "npm run build --workspace @wardrobe/domain-catalog && node scripts/generate-miniprogram-catalogs.mjs --check",
+    "catalog:agent-wardrobe:generate": "npm run build --workspace @wardrobe/domain-catalog && node scripts/generate-agent-wardrobe-catalog.mjs",
+    "catalog:agent-wardrobe:check": "npm run build --workspace @wardrobe/domain-catalog && node scripts/generate-agent-wardrobe-catalog.mjs --check",
     "image-crop:miniprogram:generate": "node scripts/generate-miniprogram-image-crop.mjs",
     "image-crop:miniprogram:check": "node scripts/generate-miniprogram-image-crop.mjs --check",
     "test:logic:domain-catalog": "tsx scripts/test-domain-catalog.ts",
