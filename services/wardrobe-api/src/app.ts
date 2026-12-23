@@ -35,6 +35,8 @@ import { UnavailableStorageProvider, type StorageProvider } from "./storage/prov
 import { isStorageReady } from "./storage/readiness.js";
 import { registerTestFaultInjection } from "./test/fault-injection.js";
 import { registerWorkspaceRoutes } from "./workspace/routes.js";
+import { registerPersonalAgentRoutes } from "./agent/routes.js";
+import { PersonalAgentGrantService } from "./agent/grants.js";
 import { WorkspaceQueryService } from "./workspace/query-service.js";
 import { WorkspaceCommandService } from "./workspace/command-service.js";
 import { registerImageCropRoutes } from "./image-crop/routes.js";
@@ -63,6 +65,7 @@ export interface BuildAppOptions {
   assetService?: AssetService;
   workspaceQueryService?: WorkspaceQueryService;
   workspaceCommandService?: WorkspaceCommandService;
+  personalAgentGrantService?: PersonalAgentGrantService;
   diagnosticService?: DiagnosticService;
   miniMaxIntakeService?: MiniMaxIntakeServiceLike;
   storageProvider?: StorageProvider | null;
@@ -223,6 +226,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.workspaceCommandService ?? new WorkspaceCommandService(),
     assetService,
     sharedSessionService ?? new SessionService(),
+  );
+  registerPersonalAgentRoutes(
+    app,
+    options.personalAgentGrantService ?? new PersonalAgentGrantService(),
+    sharedSessionService ?? new SessionService(),
+    options.workspaceQueryService ?? new WorkspaceQueryService(),
+    options.workspaceCommandService ?? new WorkspaceCommandService(),
+    assetService,
   );
   registerAiIntakeRoutes(app, sharedSessionService ?? new SessionService(), options.miniMaxIntakeService ?? new MiniMaxIntakeService());
   registerImageCropRoutes(app, sharedSessionService ?? new SessionService(), imageCropService);

@@ -85,6 +85,41 @@ export const users = pgTable("users", {
   ...timestamps,
 });
 
+export const personalAgentGrants = pgTable(
+  "personal_agent_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    client: text("client").notNull(),
+    label: text("label").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    scopes: text("scopes").array().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => ({
+    tokenUnique: uniqueIndex("personal_agent_grants_token_unique").on(table.tokenHash),
+    userCreatedIdx: index("personal_agent_grants_user_created_idx").on(table.userId, table.createdAt),
+  }),
+);
+
+export const personalAgentMutations = pgTable(
+  "personal_agent_mutations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    grantId: uuid("grant_id").notNull().references(() => personalAgentGrants.id, { onDelete: "cascade" }),
+    clientMutationId: uuid("client_mutation_id").notNull(),
+    mutationId: uuid("mutation_id").notNull(),
+    requestHash: text("request_hash").notNull(),
+    ...timestamps,
+  },
+  (table) => ({
+    grantMutationUnique: uniqueIndex("personal_agent_mutations_grant_client_unique").on(table.grantId, table.clientMutationId),
+    derivedMutationUnique: uniqueIndex("personal_agent_mutations_mutation_unique").on(table.mutationId),
+  }),
+);
+
 export const accountDeletionAuthorizations = pgTable(
   "account_deletion_authorizations",
   {
