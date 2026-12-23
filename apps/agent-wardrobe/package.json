@@ -1,0 +1,29 @@
+{
+  "name": "agent-wardrobe-frontend",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --mode mock --host 127.0.0.1 --port 5176",
+    "build:mock": "tsc --noEmit && vite build --mode mock",
+    "build:muse": "tsc --noEmit && vite build --mode muse",
+    "build:dot": "tsc --noEmit && vite build --mode dot",
+    "preview": "vite preview --host 127.0.0.1 --port 4176",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.62.0",
+    "lucide-react": "^0.469.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "typescript": "^5.7.3",
+    "vite": "^6.0.5",
+    "vitest": "^2.1.8"
+  }
+}

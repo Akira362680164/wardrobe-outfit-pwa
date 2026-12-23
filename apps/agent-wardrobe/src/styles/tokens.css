@@ -1,0 +1,82 @@
+/* Design tokens aligned with docs/designs/wardrobe-ui-spec.md Section 2 */
+:root {
+  /* Core Palette */
+  --color-ink: #1d2228;
+  --color-ink-secondary: rgba(29, 34, 40, 0.78);
+  --color-muted: rgba(29, 34, 40, 0.62);
+  --color-subtle: rgba(29, 34, 40, 0.44);
+  --color-paper: #fbfbf8;
+  --color-mist: #f4f5f3;
+  --color-mist-strong: #ebede9;
+  --color-surface: rgba(255, 255, 252, 0.90);
+  --color-surface-solid: #fffffc;
+  --color-surface-muted: rgba(244, 245, 243, 0.85);
+  --color-line: rgba(29, 34, 40, 0.10);
+  --color-line-strong: rgba(29, 34, 40, 0.18);
+
+  /* Semantic Palette */
+  --color-primary: #355c7d;
+  --color-primary-hover: #2c4e6b;
+  --color-primary-soft: rgba(53, 92, 125, 0.11);
+  --color-success: #4a6345;
+  --color-success-bg: #5f7058;
+  --color-success-soft: rgba(95, 112, 88, 0.14);
+  --color-ai: #9c593e;
+  --color-ai-base: #b97155;
+  --color-ai-soft: rgba(185, 113, 85, 0.14);
+  --color-shopping: #8c4a62;
+  --color-shopping-soft: rgba(140, 74, 98, 0.12);
+  --color-danger: #c42323;
+  --color-danger-base: #dc2626;
+  --color-danger-soft: rgba(220, 38, 38, 0.10);
+
+  /* Ambient Canvas */
+  --bg-app-ambient:
+    radial-gradient(circle at 18% 8%, rgba(185, 113, 85, 0.16) 0, rgba(185, 113, 85, 0) 34%),
+    radial-gradient(circle at 82% 92%, rgba(95, 112, 88, 0.14) 0, rgba(95, 112, 88, 0) 36%),
+    linear-gradient(180deg, #fbfbf8 0%, #f4f5f3 100%);
+
+  /* Glass Surfaces */
+  --glass-top-bg: rgba(251, 251, 248, 0.84);
+  --glass-top-blur: blur(26px) saturate(1.45);
+  --glass-nav-bg: rgba(255, 255, 252, 0.90);
+  --glass-nav-blur: blur(28px) saturate(1.5);
+
+  /* Concentric Radii */
+  --radius-card: 28px;
+  --radius-card-pad: 14px;
+  --radius-media-in-card: calc(var(--radius-card) - var(--radius-card-pad));
+  --radius-inner: 18px;
+  --radius-control: 14px;
+  --radius-control-lg: 16px;
+  --radius-thumb: 12px;
+  --radius-nav-outer: 26px;
+  --radius-nav-inset: 6px;
+  --radius-nav-item: calc(var(--radius-nav-outer) - var(--radius-nav-inset));
+  --radius-pill: 999px;
+
+  /* Elevation (subtle, offset, crisp) */
+  --shadow-card: 0 1px 2px rgba(29, 34, 40, 0.04), 0 8px 24px -16px rgba(29, 34, 40, 0.16);
+  --shadow-nav: 0 12px 32px -12px rgba(29, 34, 40, 0.22), 0 2px 6px rgba(29, 34, 40, 0.06);
+  --shadow-sheet: 0 -10px 40px -12px rgba(29, 34, 40, 0.20);
+  --shadow-dialog: 0 24px 64px -20px rgba(29, 34, 40, 0.28);
+  --shadow-toast: 0 10px 28px -10px rgba(29, 34, 40, 0.24);
+
+  /* Motion (values mirrored from src/lib/motion-tokens.ts) */
+  --dur-fast: 120ms;
+  --dur-normal: 220ms;
+  --dur-panel: 320ms;
+  --ease-app: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+
+  /* Layout */
+  --content-max: 1120px;
+  --header-height: 58px;
+  --nav-height: 64px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+}

@@ -1,0 +1,176 @@
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { APP_DATA_MODE, dataSource, invalidateAllWardrobeQueries } from '../data';
+import { copyText, makeMutationId } from '../utils/helpers';
+import { COMMON_PROMPTS } from '../utils/prompts';
+import { CheckCircle2, Copy, WifiOff } from './Icons';
+import { OverlaySheet } from './UiPrimitives';
+
+const MODE_LABELS = {
+  mock: '本地模拟',
+  muse: 'Muse 空间',
+  dot: 'Dot Site',
+} as const;
+
+export function SettingsSheet({
+  open,
+  onClose,
+  syncVersion,
+  lastSyncedAt,
+  onConnected,
+  onToast,
+}: {
+  open: boolean;
+  onClose: () => void;
+  syncVersion: number | null;
+  lastSyncedAt: string;
+  onConnected?: () => void;
+  onToast: (text: string, kind?: 'info' | 'success' | 'warn' | 'error') => void;
+}) {
+  const qc = useQueryClient();
+  const [tokenInput, setTokenInput] = useState('');
+  const [savingToken, setSavingToken] = useState(false);
+
+  const statusQuery = useQuery({
+    queryKey: ['connection'],
+    enabled: open,
+    queryFn: () => dataSource.getConnectionStatus(),
+  });
+
+  const handleSaveToken = async () => {
+    if (!dataSource.saveConnectionToken) return;
+    const trimmed = tokenInput.trim();
+    if (!trimmed) {
+      onToast('请先输入连接 Token', 'warn');
+      return;
+    }
+    setSavingToken(true);
+    try {
+      const res = await dataSource.saveConnectionToken({
+        token: trimmed,
+        clientMutationId: makeMutationId('tok'),
+      });
+      setTokenInput('');
+      qc.setQueryData(['connection'], res.status);
+      await invalidateAllWardrobeQueries(qc);
+      onConnected?.();
+      onToast('服务器连接成功，Token 已安全保存', 'success');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : '连接失败，请核对 Token', 'error');
+    } finally {
+      setSavingToken(false);
+    }
+  };
+
+  const status = statusQuery.data;
+
+  return (
+    <OverlaySheet open={open} title="设置与连接" onClose={onClose}>
+      <div className="stack">
+        <section className="card-compact stack-sm">
+          <div className="row-between">
+            <span style={{ fontSize: 15, fontWeight: 700 }}>连接状态</span>
+            <span className={`badge ${status?.connected ? 'badge-success' : 'badge-danger'}`}>
+              {status?.connected ? (
+                <>
+                  <CheckCircle2 size={13} /> 已连接
+                </>
+              ) : (
+                <>
+                  <WifiOff size={13} /> 未连接
+                </>
+              )}
+            </span>
+          </div>
+          <div className="detail-kv-grid">
+            <div className="detail-kv">
+              <span className="detail-kv-k">运行模式</span>
+              <span className="detail-kv-v">{MODE_LABELS[APP_DATA_MODE]}</span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-kv-k">衣橱别名</span>
+              <span className="detail-kv-v">{status?.wardrobeAlias ?? '—'}</span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-kv-k">数据版本</span>
+              <span className="detail-kv-v tabular">
+                {syncVersion ?? status?.syncVersion ?? '—'}
+              </span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-kv-k">最近同步</span>
+              <span className="detail-kv-v tabular">
+                {lastSyncedAt || (status?.lastSyncedAt ? status.lastSyncedAt.slice(11, 19) : '—')}
+              </span>
+            </div>
+          </div>
+          {status?.scopes && status.scopes.length > 0 ? (
+            <div className="row" style={{ flexWrap: 'wrap', paddingTop: 4 }}>
+              <span className="section-meta">已授权：</span>
+              {status.scopes.map((sc) => (
+                <span key={sc} className="badge badge-neutral">
+                  {sc}
+                </span>
+              ))}
+            </div>
+          ) : null}
+        </section>
+
+        {APP_DATA_MODE === 'muse' ? (
+          <section className="card-compact stack">
+            <div>
+              <h3 style={{ margin: '0 0 4px', fontSize: 15, fontWeight: 700 }}>连接服务器</h3>
+              <p className="muted-note">
+                填写专用于本空间的 Grant Token。提交后仅保存在空间后端，页面永远不会回读明文。
+              </p>
+            </div>
+            <input
+              type="password"
+              className="text-input"
+              autoComplete="new-password"
+              value={tokenInput}
+              disabled={savingToken}
+              onChange={(e) => setTokenInput(e.target.value)}
+              placeholder="粘贴连接 Token（保存后自动清空）"
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              disabled={savingToken}
+              onClick={() => void handleSaveToken()}
+            >
+              {savingToken ? '验证并保存中…' : '保存并测试连接'}
+            </button>
+          </section>
+        ) : null}
+
+        <section className="stack-sm">
+          <div style={{ padding: '0 2px' }}>
+            <h3 style={{ margin: '0 0 2px', fontSize: 15, fontWeight: 700 }}>常用对话指令</h3>
+            <p className="muted-note">录入、抠图、买前评估与推荐在对话里完成，点击即可复制。</p>
+          </div>
+          {COMMON_PROMPTS.map((tpl) => (
+            <div key={tpl.id} className="prompt-item">
+              <div className="prompt-head">
+                <span style={{ fontSize: 14, fontWeight: 600 }}>{tpl.label}</span>
+                <button
+                  type="button"
+                  className="btn btn-ai btn-sm"
+                  onClick={async () => {
+                    const ok = await copyText(tpl.prompt);
+                    onToast(ok ? `已复制「${tpl.label}」指令` : '复制失败，请手动复制', ok ? 'success' : 'warn');
+                  }}
+                >
+                  <Copy size={13} />
+                  <span>复制</span>
+                </button>
+              </div>
+              <div className="section-meta">{tpl.description}</div>
+              <p className="prompt-text">{tpl.prompt}</p>
+            </div>
+          ))}
+        </section>
+      </div>
+    </OverlaySheet>
+  );
+}

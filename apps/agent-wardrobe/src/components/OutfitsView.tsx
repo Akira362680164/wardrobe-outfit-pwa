@@ -1,0 +1,941 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  ActionError,
+  type Garment,
+  type OutfitSource,
+  type PackingList,
+  type PackingListItem,
+  type PlanEntry,
+  type SavedOutfit,
+} from '../contract';
+import { dataSource, invalidateAllWardrobeQueries } from '../data';
+import {
+  currentYearMonth,
+  formatDateWithWeekday,
+  makeMutationId,
+  todayIsoDate,
+} from '../utils/helpers';
+import { buildPlanForDatePrompt } from '../utils/prompts';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Luggage,
+  Sparkles,
+  Trash2,
+  Undo2,
+} from './Icons';
+import {
+  ConfirmDialog,
+  EmptyState,
+  ErrorBlock,
+  OverlaySheet,
+  SkeletonGrid,
+  SlidingSegments,
+  SmartImage,
+} from './UiPrimitives';
+
+export type OutfitSubTab = 'saved' | 'plans' | 'packing';
+
+function shiftMonth(ym: string, delta: number): string {
+  const [y, m] = ym.split('-').map(Number);
+  const dt = new Date(y, m - 1 + delta, 1);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function buildCalendarDays(ym: string): Array<string | null> {
+  const [y, m] = ym.split('-').map(Number);
+  const firstDay = new Date(y, m - 1, 1);
+  const totalDays = new Date(y, m, 0).getDate();
+  // Monday first
+  const offset = (firstDay.getDay() + 6) % 7;
+  const cells: Array<string | null> = [];
+  for (let i = 0; i < offset; i += 1) cells.push(null);
+  for (let d = 1; d <= totalDays; d += 1) {
+    cells.push(`${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
+  }
+  return cells;
+}
+
+export function OutfitsView({
+  initialSubTab,
+  initialTripSlug,
+  onClearInitialTrip,
+  onOpenGarment,
+  onToast,
+  onRecordVersion,
+  onDisconnected,
+}: {
+  initialSubTab?: OutfitSubTab;
+  initialTripSlug?: string | null;
+  onClearInitialTrip?: () => void;
+  onOpenGarment: (id: string) => void;
+  onToast: (text: string, kind?: 'info' | 'success' | 'warn' | 'error') => void;
+  onRecordVersion: (version: number) => void;
+  onDisconnected: () => void;
+}) {
+  const qc = useQueryClient();
+  const [subTab, setSubTab] = useState<OutfitSubTab>(initialSubTab ?? 'saved');
+  const [sourceFilter, setSourceFilter] = useState<'all' | OutfitSource>('all');
+  const [selectedOutfitId, setSelectedOutfitId] = useState<string | null>(null);
+  const [editOutfitName, setEditOutfitName] = useState('');
+  const [editOutfitScene, setEditOutfitScene] = useState('');
+  const [outfitConfirmDel, setOutfitConfirmDel] = useState(false);
+
+  const [month, setMonth] = useState(() => currentYearMonth());
+  const [selectedDate, setSelectedDate] = useState<string | null>(null);
+
+  const [activeTripSlug, setActiveTripSlug] = useState<string | null>(initialTripSlug ?? null);
+  const [groupMode, setGroupMode] = useState<'day' | 'category'>('day');
+  const [pendingKey, setPendingKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (initialSubTab) setSubTab(initialSubTab);
+  }, [initialSubTab]);
+
+  useEffect(() => {
+    if (initialTripSlug) {
+      setSubTab('packing');
+      setActiveTripSlug(initialTripSlug);
+      onClearInitialTrip?.();
+    }
+  }, [initialTripSlug, onClearInitialTrip]);
+
+  const garmentsQuery = useQuery({
+    queryKey: ['garments', 'all-index'],
+    queryFn: () => dataSource.listGarments({ limit: 200 }),
+  });
+
+  const garmentMap = useMemo(() => {
+    const map = new Map<string, Garment>();
+    for (const g of garmentsQuery.data?.items ?? []) map.set(g.id, g);
+    return map;
+  }, [garmentsQuery.data]);
+
+  const outfitsQuery = useQuery({
+    queryKey: ['outfits', sourceFilter],
+    enabled: subTab === 'saved',
+    queryFn: async () => {
+      try {
+        return await dataSource.listOutfits({ source: sourceFilter });
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+        throw err;
+      }
+    },
+  });
+
+  const outfitDetailQuery = useQuery({
+    queryKey: ['outfit', selectedOutfitId],
+    enabled: Boolean(selectedOutfitId),
+    queryFn: () => dataSource.getOutfit({ id: selectedOutfitId! }),
+  });
+
+  useEffect(() => {
+    if (outfitDetailQuery.data) {
+      setEditOutfitName(outfitDetailQuery.data.name);
+      setEditOutfitScene(outfitDetailQuery.data.scene);
+    }
+  }, [outfitDetailQuery.data]);
+
+  const plansQuery = useQuery({
+    queryKey: ['plans', month],
+    enabled: subTab === 'plans',
+    queryFn: async () => {
+      try {
+        return await dataSource.listPlans({ month });
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+        throw err;
+      }
+    },
+  });
+
+  const packingQuery = useQuery({
+    queryKey: ['packing'],
+    enabled: subTab === 'packing',
+    queryFn: async () => {
+      try {
+        return await dataSource.listPackingLists();
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+        throw err;
+      }
+    },
+  });
+
+  const handleActionError = async (err: unknown) => {
+    if (err instanceof ActionError && err.code === 'not_connected') {
+      onDisconnected();
+      return;
+    }
+    if (err instanceof ActionError && err.code === 'revision_conflict') {
+      onToast('内容已在别处更新，已刷新', 'warn');
+      await invalidateAllWardrobeQueries(qc);
+      return;
+    }
+    onToast(err instanceof Error ? err.message : '操作失败，请重试', 'error');
+  };
+
+  const handleSaveOutfit = async (outfit: SavedOutfit) => {
+    if (!editOutfitName.trim()) {
+      onToast('搭配名称不能为空', 'warn');
+      return;
+    }
+    setPendingKey('save-outfit');
+    try {
+      const res = await dataSource.updateOutfit({
+        id: outfit.id,
+        expectedRevision: outfit.revision,
+        clientMutationId: makeMutationId('out-upd'),
+        patch: { name: editOutfitName.trim(), scene: editOutfitScene.trim() },
+      });
+      qc.setQueryData(['outfit', outfit.id], res.item);
+      onRecordVersion(res.syncVersion);
+      await qc.invalidateQueries({ queryKey: ['outfits'] });
+      onToast('已保存搭配信息', 'success');
+    } catch (err) {
+      await handleActionError(err);
+    } finally {
+      setPendingKey(null);
+    }
+  };
+
+  const handleDeleteOutfit = async (outfit: SavedOutfit) => {
+    setPendingKey('del-outfit');
+    try {
+      const res = await dataSource.deleteOutfit({
+        id: outfit.id,
+        expectedRevision: outfit.revision,
+        clientMutationId: makeMutationId('out-del'),
+      });
+      onRecordVersion(res.syncVersion);
+      await qc.invalidateQueries({ queryKey: ['outfits'] });
+      setOutfitConfirmDel(false);
+      setSelectedOutfitId(null);
+      onToast(`已删除「${outfit.name}」`, 'success');
+    } catch (err) {
+      setOutfitConfirmDel(false);
+      await handleActionError(err);
+    } finally {
+      setPendingKey(null);
+    }
+  };
+
+  const plansByDate = useMemo(() => {
+    const map = new Map<string, PlanEntry[]>();
+    for (const p of plansQuery.data?.items ?? []) {
+      const arr = map.get(p.date) ?? [];
+      arr.push(p);
+      map.set(p.date, arr);
+    }
+    return map;
+  }, [plansQuery.data]);
+
+  const calendarCells = useMemo(() => buildCalendarDays(month), [month]);
+  const todayStr = todayIsoDate();
+  const selectedDayPlans = selectedDate ? plansByDate.get(selectedDate) ?? [] : [];
+  const selectedPrimary = selectedDayPlans.find((p) => p.role === 'primary') ?? null;
+  const selectedBackups = selectedDayPlans.filter((p) => p.role === 'backup');
+
+  const handleTogglePacking = async (list: PackingList, item: PackingListItem) => {
+    setPendingKey(`pk-${item.id}`);
+    try {
+      const res = await dataSource.togglePackingItem({
+        tripSlug: list.tripSlug,
+        itemId: item.id,
+        checked: !item.checked,
+        expectedRevision: list.revision,
+        clientMutationId: makeMutationId('pk-toggle'),
+      });
+      onRecordVersion(res.syncVersion);
+      await Promise.all([
+        qc.invalidateQueries({ queryKey: ['packing'] }),
+        qc.invalidateQueries({ queryKey: ['today'] }),
+      ]);
+    } catch (err) {
+      await handleActionError(err);
+    } finally {
+      setPendingKey(null);
+    }
+  };
+
+  const activeTrip = useMemo(() => {
+    const items = packingQuery.data?.items ?? [];
+    if (!activeTripSlug) return null;
+    return items.find((t) => t.tripSlug === activeTripSlug) ?? null;
+  }, [packingQuery.data, activeTripSlug]);
+
+  const groupedPacking = useMemo(() => {
+    if (!activeTrip) return [];
+    const map = new Map<string, PackingListItem[]>();
+    for (const item of activeTrip.items) {
+      const key =
+        groupMode === 'day'
+          ? item.day || '通用'
+          : item.category || '其他';
+      const arr = map.get(key) ?? [];
+      arr.push(item);
+      map.set(key, arr);
+    }
+    return Array.from(map.entries());
+  }, [activeTrip, groupMode]);
+
+  return (
+    <div className="stack">
+      <SlidingSegments
+        ariaLabel="搭配子栏目"
+        value={subTab}
+        onChange={(next) => {
+          setSubTab(next);
+          if (next !== 'packing') setActiveTripSlug(null);
+        }}
+        options={[
+          { value: 'saved', label: '收藏' },
+          { value: 'plans', label: '计划' },
+          { value: 'packing', label: '打包' },
+        ]}
+      />
+
+      {subTab === 'saved' ? (
+        <div className="stack">
+          <div className="chip-row">
+            {(
+              [
+                { value: 'all', label: '全部' },
+                { value: 'ai_generated', label: 'AI 生成' },
+                { value: 'real_photo', label: '实拍' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                className={`chip ${sourceFilter === opt.value ? 'selected' : ''}`}
+                onClick={() => setSourceFilter(opt.value)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {outfitsQuery.isLoading ? (
+            <SkeletonGrid count={4} />
+          ) : outfitsQuery.isError ? (
+            <ErrorBlock
+              message={outfitsQuery.error instanceof Error ? outfitsQuery.error.message : '加载搭配失败'}
+              onRetry={() => void outfitsQuery.refetch()}
+            />
+          ) : outfitsQuery.data && outfitsQuery.data.items.length === 0 ? (
+            <EmptyState
+              icon={<Sparkles size={22} />}
+              title="还没有收藏搭配"
+              description="在对话里生成喜欢的搭配或上传实拍，确认收藏后会出现在这里。"
+            />
+          ) : (
+            <div className="item-grid">
+              {outfitsQuery.data?.items.map((o) => (
+                <button
+                  key={o.id}
+                  type="button"
+                  className="item-card"
+                  onClick={() => setSelectedOutfitId(o.id)}
+                >
+                  <SmartImage
+                    image={o.coverImage}
+                    alt={o.name}
+                    onRefreshSignature={() => outfitsQuery.refetch()}
+                  >
+                    <span className={`media-corner-badge ${o.source === 'ai_generated' ? 'ai' : 'success'}`}>
+                      {o.source === 'ai_generated' ? 'AI 生成' : '实拍'}
+                    </span>
+                  </SmartImage>
+                  <div className="item-card-body">
+                    <div className="item-card-title">{o.name}</div>
+                    <div className="item-card-meta tabular">
+                      <span>{o.scene || '日常'}</span>
+                      <span>·</span>
+                      <span>{o.itemIds.length} 件</span>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {subTab === 'plans' ? (
+        <div className="stack">
+          {plansQuery.isLoading ? (
+            <div className="card">
+              <div className="skeleton" style={{ height: 280, borderRadius: 18 }} />
+            </div>
+          ) : plansQuery.isError ? (
+            <ErrorBlock
+              message={plansQuery.error instanceof Error ? plansQuery.error.message : '加载月历计划失败'}
+              onRetry={() => void plansQuery.refetch()}
+            />
+          ) : (
+            <section className="card" aria-label="月历穿搭计划">
+              <div className="calendar-header">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="上个月"
+                  onClick={() => setMonth((m) => shiftMonth(m, -1))}
+                >
+                  <ChevronLeft size={18} />
+                </button>
+                <div style={{ fontSize: 16, fontWeight: 700 }} className="tabular">
+                  {month.replace('-', ' 年 ')} 月
+                </div>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label="下个月"
+                  onClick={() => setMonth((m) => shiftMonth(m, 1))}
+                >
+                  <ChevronRight size={18} />
+                </button>
+              </div>
+
+              <div className="calendar-weekdays">
+                {['一', '二', '三', '四', '五', '六', '日'].map((wd) => (
+                  <div key={wd} className="calendar-weekday">
+                    {wd}
+                  </div>
+                ))}
+              </div>
+
+              <div className="calendar-grid">
+                {calendarCells.map((dateStr, idx) => {
+                  if (!dateStr) return <div key={`empty-${idx}`} />;
+                  const dayPlans = plansByDate.get(dateStr) ?? [];
+                  const hasWorn = dayPlans.some((p) => p.status === 'worn');
+                  const hasPrimary = dayPlans.some((p) => p.role === 'primary' && p.status !== 'worn');
+                  const hasBackup = dayPlans.some((p) => p.role === 'backup');
+                  return (
+                    <button
+                      key={dateStr}
+                      type="button"
+                      className={`calendar-day tabular ${dateStr === todayStr ? 'today' : ''} ${
+                        selectedDate === dateStr ? 'selected' : ''
+                      }`}
+                      onClick={() => setSelectedDate(dateStr)}
+                    >
+                      <span>{Number(dateStr.slice(8, 10))}</span>
+                      <span className="calendar-dots">
+                        {hasWorn ? <span className="cal-dot worn" /> : null}
+                        {hasPrimary ? <span className="cal-dot primary" /> : null}
+                        {hasBackup ? <span className="cal-dot backup" /> : null}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="row" style={{ justifyContent: 'center', marginTop: 12, gap: 14 }}>
+                <span className="row section-meta">
+                  <span className="cal-dot primary" /> 主计划
+                </span>
+                <span className="row section-meta">
+                  <span className="cal-dot worn" /> 已穿
+                </span>
+                <span className="row section-meta">
+                  <span className="cal-dot backup" /> 备选
+                </span>
+              </div>
+            </section>
+          )}
+        </div>
+      ) : null}
+
+      {subTab === 'packing' ? (
+        <div className="stack">
+          {packingQuery.isLoading ? (
+            <div className="stack">
+              <div className="skeleton" style={{ height: 96, borderRadius: 24 }} />
+              <div className="skeleton" style={{ height: 96, borderRadius: 24 }} />
+            </div>
+          ) : packingQuery.isError ? (
+            <ErrorBlock
+              message={packingQuery.error instanceof Error ? packingQuery.error.message : '加载打包清单失败'}
+              onRetry={() => void packingQuery.refetch()}
+            />
+          ) : activeTrip ? (
+            <div className="stack">
+              <div className="row-between">
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  onClick={() => setActiveTripSlug(null)}
+                >
+                  <ArrowLeft size={15} />
+                  <span>返回行程列表</span>
+                </button>
+                <span className="section-meta tabular">
+                  已完成 {activeTrip.items.filter((i) => i.checked).length} / {activeTrip.items.length}
+                </span>
+              </div>
+
+              <section className="card">
+                <h2 className="section-title" style={{ marginBottom: 4 }}>{activeTrip.title}</h2>
+                <div className="section-meta tabular" style={{ marginBottom: 4 }}>{activeTrip.dates}</div>
+                <div className="section-meta" style={{ marginBottom: 12 }}>{activeTrip.locationSummary}</div>
+                <div className="trip-progress-track">
+                  <div
+                    className="trip-progress-fill"
+                    style={{
+                      width: `${
+                        activeTrip.items.length > 0
+                          ? Math.round(
+                              (activeTrip.items.filter((i) => i.checked).length / activeTrip.items.length) *
+                                100,
+                            )
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </div>
+              </section>
+
+              <SlidingSegments
+                ariaLabel="清单分组方式"
+                value={groupMode}
+                onChange={setGroupMode}
+                options={[
+                  { value: 'day', label: '按天分组' },
+                  { value: 'category', label: '按分类分组' },
+                ]}
+              />
+
+              {groupedPacking.map(([groupTitle, items]) => (
+                <section key={groupTitle} className="stack-sm">
+                  <div className="row-between" style={{ padding: '0 4px' }}>
+                    <h3 style={{ margin: 0, fontSize: 14, fontWeight: 700 }}>{groupTitle}</h3>
+                    <span className="section-meta tabular">
+                      {items.filter((i) => i.checked).length}/{items.length}
+                    </span>
+                  </div>
+                  <div className="packing-group">
+                    {items.map((item) => {
+                      const g = item.garmentId ? garmentMap.get(item.garmentId) : undefined;
+                      const isPending = pendingKey === `pk-${item.id}`;
+                      return (
+                        <div key={item.id} className={`packing-row ${item.checked ? 'checked' : ''}`}>
+                          <button
+                            type="button"
+                            className={`packing-check ${item.checked ? 'checked' : ''}`}
+                            aria-label={item.checked ? `取消勾选 ${item.label}` : `勾选 ${item.label}`}
+                            aria-pressed={item.checked}
+                            disabled={pendingKey !== null}
+                            onClick={() => void handleTogglePacking(activeTrip, item)}
+                          >
+                            {item.checked ? <Check size={14} /> : null}
+                          </button>
+                          {g ? (
+                            <button
+                              type="button"
+                              className="packing-thumb"
+                              onClick={() => onOpenGarment(g.id)}
+                              aria-label={`查看 ${g.name}`}
+                            >
+                              <SmartImage image={g.images[0]} alt={g.name} />
+                            </button>
+                          ) : null}
+                          <button
+                            type="button"
+                            style={{ flex: 1, textAlign: 'left', minWidth: 0 }}
+                            disabled={pendingKey !== null}
+                            onClick={() => void handleTogglePacking(activeTrip, item)}
+                          >
+                            <div className={`packing-label ${item.checked ? 'checked' : ''}`}>
+                              {item.label}
+                              {isPending ? ' …' : ''}
+                            </div>
+                            {groupMode === 'day' && item.category ? (
+                              <div className="section-meta">{item.category}</div>
+                            ) : groupMode === 'category' && item.day ? (
+                              <div className="section-meta">{item.day}</div>
+                            ) : null}
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              ))}
+            </div>
+          ) : packingQuery.data && packingQuery.data.items.length === 0 ? (
+            <EmptyState
+              icon={<Luggage size={22} />}
+              title="还没有行程打包清单"
+              description="在对话里结合你的行程生成打包清单，勾选进度会自动同步。"
+            />
+          ) : (
+            <div className="stack">
+              {packingQuery.data?.items.map((list) => {
+                const done = list.items.filter((i) => i.checked).length;
+                const total = list.items.length;
+                return (
+                  <button
+                    key={list.tripSlug}
+                    type="button"
+                    className="card"
+                    style={{ textAlign: 'left', width: '100%' }}
+                    onClick={() => setActiveTripSlug(list.tripSlug)}
+                  >
+                    <div className="section-head" style={{ marginBottom: 6 }}>
+                      <div className="row">
+                        <Luggage size={18} color="var(--color-primary)" />
+                        <h2 className="section-title">{list.title}</h2>
+                      </div>
+                      <ChevronRight size={18} color="var(--color-muted)" />
+                    </div>
+                    <div className="section-meta tabular" style={{ marginBottom: 4 }}>{list.dates}</div>
+                    <div className="section-meta" style={{ marginBottom: 10 }}>{list.locationSummary}</div>
+                    <div className="row-between" style={{ marginBottom: 6 }}>
+                      <span style={{ fontSize: 12, fontWeight: 600 }}>已完成</span>
+                      <span className="section-meta tabular">
+                        {done} / {total}
+                      </span>
+                    </div>
+                    <div className="trip-progress-track">
+                      <div
+                        className="trip-progress-fill"
+                        style={{ width: `${total > 0 ? Math.round((done / total) * 100) : 0}%` }}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ) : null}
+
+      {/* Outfit Detail Sheet */}
+      <OverlaySheet
+        open={Boolean(selectedOutfitId)}
+        fullscreen
+        title={outfitDetailQuery.data?.name ?? '搭配详情'}
+        onClose={() => setSelectedOutfitId(null)}
+        leftSlot={
+          <button type="button" className="icon-btn" aria-label="返回" onClick={() => setSelectedOutfitId(null)}>
+            <ArrowLeft size={18} />
+          </button>
+        }
+        footer={
+          outfitDetailQuery.data ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              disabled={pendingKey !== null}
+              onClick={() => void handleSaveOutfit(outfitDetailQuery.data!)}
+            >
+              {pendingKey === 'save-outfit' ? '保存中…' : '保存名称与场景'}
+            </button>
+          ) : undefined
+        }
+      >
+        {outfitDetailQuery.isLoading ? (
+          <div className="skeleton" style={{ aspectRatio: '3 / 4', maxWidth: 300, margin: '0 auto', borderRadius: 22 }} />
+        ) : outfitDetailQuery.data ? (
+          <div className="stack">
+            <div className="carousel-stage">
+              <SmartImage image={outfitDetailQuery.data.coverImage} alt={outfitDetailQuery.data.name} variant="original">
+                <span
+                  className={`media-corner-badge ${
+                    outfitDetailQuery.data.source === 'ai_generated' ? 'ai' : 'success'
+                  }`}
+                >
+                  {outfitDetailQuery.data.source === 'ai_generated' ? 'AI 生成' : '实拍'}
+                </span>
+              </SmartImage>
+            </div>
+
+            <div className="card-compact stack">
+              <label className="form-field">
+                <span className="form-label">搭配名称</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={editOutfitName}
+                  onChange={(e) => setEditOutfitName(e.target.value)}
+                />
+              </label>
+              <label className="form-field">
+                <span className="form-label">适用场景</span>
+                <input
+                  type="text"
+                  className="text-input"
+                  value={editOutfitScene}
+                  onChange={(e) => setEditOutfitScene(e.target.value)}
+                  placeholder="例如：工作日通勤 / 周末约会"
+                />
+              </label>
+            </div>
+
+            <section className="card-compact stack-sm">
+              <div className="row-between">
+                <span style={{ fontSize: 15, fontWeight: 700 }}>包含单品</span>
+                <span className="section-meta tabular">{outfitDetailQuery.data.itemIds.length} 件</span>
+              </div>
+              <div className="combo-thumbs four">
+                {outfitDetailQuery.data.itemIds.map((gid) => {
+                  const g = garmentMap.get(gid);
+                  return (
+                    <button
+                      key={gid}
+                      type="button"
+                      className="combo-thumb-btn"
+                      onClick={() => onOpenGarment(gid)}
+                    >
+                      <SmartImage image={g?.images[0]} alt={g?.name ?? '单品'} />
+                      <span className="combo-thumb-label">{g?.name ?? '查看单品'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            <div style={{ textAlign: 'center' }}>
+              <button
+                type="button"
+                className="btn-danger-text"
+                onClick={() => setOutfitConfirmDel(true)}
+              >
+                <Trash2 size={15} />
+                <span>删除这套搭配</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+      </OverlaySheet>
+
+      <ConfirmDialog
+        open={outfitConfirmDel}
+        title="删除这套搭配？"
+        description="删除后不会删除里面的单品，但收藏记录无法恢复。"
+        confirmLabel="确认删除"
+        danger
+        pending={pendingKey === 'del-outfit'}
+        onCancel={() => setOutfitConfirmDel(false)}
+        onConfirm={() => {
+          if (outfitDetailQuery.data) void handleDeleteOutfit(outfitDetailQuery.data);
+        }}
+      />
+
+      {/* Calendar Day Plan Sheet */}
+      <OverlaySheet
+        open={Boolean(selectedDate)}
+        title={selectedDate ? `${formatDateWithWeekday(selectedDate).dateLabel} 穿搭计划` : '当日计划'}
+        onClose={() => setSelectedDate(null)}
+      >
+        {selectedDate && selectedDayPlans.length === 0 ? (
+          <EmptyState
+            icon={<CalendarDays size={22} />}
+            title="这天还没有计划"
+            description="在对话里告诉我这天的行程或天气，就能生成并安排穿搭。"
+            promptToCopy={buildPlanForDatePrompt(selectedDate)}
+            promptLabel="复制指令：安排这天"
+            onCopied={(msg, ok) => onToast(msg, ok ? 'success' : 'warn')}
+          />
+        ) : (
+          <div className="stack">
+            {selectedPrimary ? (
+              <section className="card-compact stack">
+                <div className="row-between">
+                  <div>
+                    <div style={{ fontSize: 15, fontWeight: 700 }}>{selectedPrimary.title}</div>
+                    {selectedPrimary.scene ? (
+                      <div className="section-meta">{selectedPrimary.scene}</div>
+                    ) : null}
+                  </div>
+                  <span
+                    className={`badge ${
+                      selectedPrimary.status === 'worn' ? 'badge-success' : 'badge-primary'
+                    }`}
+                  >
+                    {selectedPrimary.status === 'worn' ? '已穿' : '主计划'}
+                  </span>
+                </div>
+                <div className="combo-thumbs four">
+                  {selectedPrimary.itemIds.map((gid) => {
+                    const g = garmentMap.get(gid);
+                    return (
+                      <button
+                        key={gid}
+                        type="button"
+                        className="combo-thumb-btn"
+                        onClick={() => onOpenGarment(gid)}
+                      >
+                        <SmartImage image={g?.images[0]} alt={g?.name ?? '单品'} />
+                        <span className="combo-thumb-label">{g?.name ?? '单品'}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="row">
+                  {selectedPrimary.status === 'worn' ? (
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ flex: 1 }}
+                      disabled={pendingKey !== null}
+                      onClick={async () => {
+                        setPendingKey('cal-unworn');
+                        try {
+                          const res = await dataSource.cancelWorn({
+                            date: selectedPrimary.date,
+                            planId: selectedPrimary.id,
+                            expectedRevision: selectedPrimary.revision,
+                            clientMutationId: makeMutationId('cal-unworn'),
+                          });
+                          onRecordVersion(res.syncVersion);
+                          await invalidateAllWardrobeQueries(qc);
+                          onToast('已取消已穿记录', 'info');
+                        } catch (err) {
+                          await handleActionError(err);
+                        } finally {
+                          setPendingKey(null);
+                        }
+                      }}
+                    >
+                      <Undo2 size={14} />
+                      <span>取消已穿</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-success btn-sm"
+                      style={{ flex: 1 }}
+                      disabled={pendingKey !== null}
+                      onClick={async () => {
+                        setPendingKey('cal-worn');
+                        try {
+                          const res = await dataSource.markWorn({
+                            date: selectedPrimary.date,
+                            planId: selectedPrimary.id,
+                            expectedRevision: selectedPrimary.revision,
+                            clientMutationId: makeMutationId('cal-worn'),
+                          });
+                          onRecordVersion(res.syncVersion);
+                          await invalidateAllWardrobeQueries(qc);
+                          onToast('已标记为已穿', 'success');
+                        } catch (err) {
+                          await handleActionError(err);
+                        } finally {
+                          setPendingKey(null);
+                        }
+                      }}
+                    >
+                      <Check size={14} />
+                      <span>标记已穿</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    disabled={pendingKey !== null}
+                    onClick={async () => {
+                      setPendingKey('cal-rm');
+                      try {
+                        const res = await dataSource.removePlan({
+                          planId: selectedPrimary.id,
+                          expectedRevision: selectedPrimary.revision,
+                          clientMutationId: makeMutationId('cal-rm'),
+                        });
+                        onRecordVersion(res.syncVersion);
+                        await invalidateAllWardrobeQueries(qc);
+                        onToast('已移除该计划', 'info');
+                      } catch (err) {
+                        await handleActionError(err);
+                      } finally {
+                        setPendingKey(null);
+                      }
+                    }}
+                  >
+                    <Trash2 size={14} />
+                    <span>移除</span>
+                  </button>
+                </div>
+              </section>
+            ) : null}
+
+            {selectedBackups.length > 0 ? (
+              <section className="stack-sm">
+                <div className="section-meta" style={{ fontWeight: 600 }}>备选方案</div>
+                {selectedBackups.map((b) => (
+                  <div key={b.id} className="backup-row">
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{b.title}</div>
+                      {b.scene ? <div className="section-meta">{b.scene}</div> : null}
+                    </div>
+                    <div className="row">
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={pendingKey !== null}
+                        onClick={async () => {
+                          setPendingKey(`cal-swap-${b.id}`);
+                          try {
+                            const res = await dataSource.swapBackup({
+                              date: b.date,
+                              backupPlanId: b.id,
+                              expectedRevision: b.revision,
+                              clientMutationId: makeMutationId('cal-swap'),
+                            });
+                            onRecordVersion(res.syncVersion);
+                            await invalidateAllWardrobeQueries(qc);
+                            onToast('已设为当日主选', 'success');
+                          } catch (err) {
+                            await handleActionError(err);
+                          } finally {
+                            setPendingKey(null);
+                          }
+                        }}
+                      >
+                        <ArrowLeftRight size={14} />
+                        <span>设为主选</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        aria-label={`移除备选 ${b.title}`}
+                        disabled={pendingKey !== null}
+                        onClick={async () => {
+                          setPendingKey(`cal-rm-${b.id}`);
+                          try {
+                            const res = await dataSource.removePlan({
+                              planId: b.id,
+                              expectedRevision: b.revision,
+                              clientMutationId: makeMutationId('cal-rm'),
+                            });
+                            onRecordVersion(res.syncVersion);
+                            await invalidateAllWardrobeQueries(qc);
+                            onToast('已移除备选', 'info');
+                          } catch (err) {
+                            await handleActionError(err);
+                          } finally {
+                            setPendingKey(null);
+                          }
+                        }}
+                      >
+                        <Trash2 size={15} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </section>
+            ) : null}
+          </div>
+        )}
+      </OverlaySheet>
+    </div>
+  );
+}
