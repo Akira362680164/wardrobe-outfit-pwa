@@ -85,6 +85,25 @@ export const users = pgTable("users", {
   ...timestamps,
 });
 
+export const personalAgentGrants = pgTable(
+  "personal_agent_grants",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    client: text("client").notNull(),
+    label: text("label").notNull(),
+    tokenHash: text("token_hash").notNull(),
+    scopes: text("scopes").array().notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (table) => ({
+    tokenUnique: uniqueIndex("personal_agent_grants_token_unique").on(table.tokenHash),
+    userCreatedIdx: index("personal_agent_grants_user_created_idx").on(table.userId, table.createdAt),
+  }),
+);
+
 export const accountDeletionAuthorizations = pgTable(
   "account_deletion_authorizations",
   {

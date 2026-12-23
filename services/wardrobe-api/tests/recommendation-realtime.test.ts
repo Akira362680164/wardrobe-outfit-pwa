@@ -77,7 +77,7 @@ describe("realtime recommendation coordinator", () => {
       findCurrent: async () => current,
       publish: async () => { calls.push("publish"); return current; },
       publishHomePair: async () => { calls.push("pair"); return [current, record("b".repeat(64), TOMORROW)]; },
-    } as any);
+    } as any, () => new Date("2026-07-15T12:00:00.000Z"));
     const result = await coordinator.resolve(USER, { dates: [TODAY] }, "foreground");
     expect(result.results[0]?.status).toBe("reused");
     expect(calls).toEqual(["prepare"]);
@@ -91,7 +91,7 @@ describe("realtime recommendation coordinator", () => {
       findCurrent: async () => current,
       publish: async () => current,
       publishHomePair: async () => [current, record("b".repeat(64), TOMORROW)],
-    } as any);
+    } as any, () => new Date("2026-07-15T12:00:00.000Z"));
     expect((await coordinator.resolve(USER, { dates: [TODAY] })).results[0]?.status).toBe("reused");
     expect(engineCalls).toBe(0);
   });
@@ -103,7 +103,7 @@ describe("realtime recommendation coordinator", () => {
       findCurrent: async () => current,
       publish: async () => current,
       publishHomePair: async () => [current, current],
-    } as any);
+    } as any, () => new Date("2026-07-15T12:00:00.000Z"));
     expect((await coordinator.resolve(USER, { dates: [TODAY] })).results[0]?.status).toBe("served_stale");
   });
 

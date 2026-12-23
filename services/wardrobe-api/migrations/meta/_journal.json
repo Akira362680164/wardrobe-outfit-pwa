@@ -190,6 +190,13 @@
       "when": 1784073600006,
       "tag": "0026_recommendation_account_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1784073600007,
+      "tag": "0027_personal_agent_grants",
+      "breakpoints": true
     }
   ]
 }
