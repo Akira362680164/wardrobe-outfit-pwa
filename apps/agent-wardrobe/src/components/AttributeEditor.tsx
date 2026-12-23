@@ -188,7 +188,7 @@ export function AttributeEditor({
             {draft.subcategory ? (
               <button
                 type="button"
-                className="form-hint"
+                className="tap-link"
                 disabled={disabled}
                 onClick={() => onChange({ ...draft, subcategory: '' })}
               >
@@ -316,7 +316,7 @@ export function AttributeEditor({
           {draft.minC || draft.maxC ? (
             <button
               type="button"
-              className="form-hint"
+              className="tap-link"
               disabled={disabled}
               onClick={() => onChange({ ...draft, minC: '', maxC: '' })}
             >

@@ -37,13 +37,19 @@ export function App() {
     (text: string, kind: ToastMessage['kind'] = 'info') => {
       toastSeqRef.current += 1;
       const id = toastSeqRef.current;
-      setToasts((prev) => [...prev.slice(-2), { id, kind, text }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 2800);
+      setToasts((prev) => [...prev.slice(-1), { id, kind, text }]);
+      if (kind !== 'error') {
+        window.setTimeout(() => {
+          setToasts((prev) => prev.filter((item) => item.id !== id));
+        }, 2800);
+      }
     },
     [],
   );
+
+  const clearNonErrorToasts = useCallback(() => {
+    setToasts((prev) => prev.filter((item) => item.kind === 'error'));
+  }, []);
 
   const dismissToast = useCallback((id: number) => {
     setToasts((prev) => prev.filter((item) => item.id !== id));
@@ -122,7 +128,6 @@ export function App() {
 
       <AppHeader
         title={TAB_TITLES[activeTab]}
-        subtitle={syncVersion !== null ? `v${syncVersion}` : undefined}
         onOpenSettings={() => setSettingsOpen(true)}
       />
 
@@ -180,6 +185,7 @@ export function App() {
         locations={locationsQuery.data?.items ?? []}
         onClose={() => setSelectedGarmentId(null)}
         onToast={pushToast}
+        onClearToasts={clearNonErrorToasts}
         onRecordVersion={recordVersion}
         onDisconnected={handleDisconnected}
       />

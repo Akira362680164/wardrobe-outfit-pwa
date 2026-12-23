@@ -13,7 +13,15 @@ import {
   Heart,
   X,
 } from './Icons';
-import type { ImageRef } from '../contract';
+import {
+  formatColorSummary,
+  formatTempRange,
+  getPrimaryColorValues,
+  type ColorInfo,
+  type ImageRef,
+  type TemperatureRange,
+} from '../contract';
+import { COLOR_SWATCHES } from '../generated/catalog';
 import { copyText } from '../utils/helpers';
 
 export type TabKey = 'today' | 'wardrobe' | 'outfits' | 'wishlist';
@@ -33,27 +41,88 @@ export function ToastLayer({
 }) {
   if (toasts.length === 0) return null;
   return (
-    <div className="toast-layer" role="status" aria-live="polite">
-      {toasts.map((t) => (
-        <div
-          key={t.id}
-          className={`toast ${t.kind}`}
-          onClick={() => onDismiss(t.id)}
-        >
-          {t.kind === 'success' ? (
-            <CheckCircle2 size={16} aria-hidden="true" />
-          ) : t.kind === 'error' || t.kind === 'warn' ? (
-            <AlertCircle size={16} aria-hidden="true" />
-          ) : null}
-          <span>{t.text}</span>
-        </div>
-      ))}
+    <div className="toast-layer" aria-label="提示消息">
+      {toasts.map((t) => {
+        const isError = t.kind === 'error';
+        return (
+          <div
+            key={t.id}
+            className={`toast ${t.kind}`}
+            role={isError ? 'alert' : 'status'}
+            aria-live={isError ? 'assertive' : 'polite'}
+          >
+            <span className="toast-icon-slot" aria-hidden="true">
+              {t.kind === 'success' ? (
+                <CheckCircle2 size={16} />
+              ) : (
+                <AlertCircle size={16} />
+              )}
+            </span>
+            <span className="toast-text">{t.text}</span>
+            <button
+              type="button"
+              className="toast-close"
+              aria-label="关闭提示"
+              onClick={() => onDismiss(t.id)}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 const overlayStack: string[] = [];
 let overlayCounter = 0;
+let savedBodyOverflow = '';
+
+function lockBodyScroll() {
+  if (overlayStack.length === 1) {
+    savedBodyOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+function unlockBodyScroll() {
+  if (overlayStack.length === 0) {
+    document.body.style.overflow = savedBodyOverflow;
+  }
+}
+
+function getFocusableElements(container: HTMLElement | null): HTMLElement[] {
+  if (!container) return [];
+  const selectors = [
+    'button:not([disabled])',
+    '[href]',
+    'input:not([disabled])',
+    'select:not([disabled])',
+    'textarea:not([disabled])',
+    '[tabindex]:not([tabindex="-1"])',
+  ].join(',');
+  return Array.from(container.querySelectorAll<HTMLElement>(selectors)).filter(
+    (el) => el.offsetParent !== null,
+  );
+}
+
+function trapFocus(event: KeyboardEvent, container: HTMLElement | null) {
+  if (event.key !== 'Tab' || !container) return;
+  const focusables = getFocusableElements(container);
+  if (focusables.length === 0) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey) {
+    if (!active || active === first || !container.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (!active || active === last || !container.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 export function OverlaySheet({
   open,
@@ -75,6 +144,7 @@ export function OverlaySheet({
   children: React.ReactNode;
 }) {
   const idRef = useRef<string>('');
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const onCloseRef = useRef(onClose);
   const closedByPopRef = useRef(false);
   onCloseRef.current = onClose;
@@ -89,12 +159,18 @@ export function OverlaySheet({
   useEffect(() => {
     if (!open) return;
     const id = idRef.current;
+    const previousFocus = document.activeElement as HTMLElement | null;
     closedByPopRef.current = false;
     overlayStack.push(id);
     setZIndex(40 + overlayStack.length * 10);
+    lockBodyScroll();
 
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const rafId = window.requestAnimationFrame(() => {
+      const focusables = getFocusableElements(panelRef.current);
+      if (focusables.length > 0 && !panelRef.current?.contains(document.activeElement)) {
+        focusables[0].focus();
+      }
+    });
 
     let pushedHistory = false;
     try {
@@ -111,9 +187,12 @@ export function OverlaySheet({
     };
 
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && overlayStack[overlayStack.length - 1] === id) {
+      if (overlayStack[overlayStack.length - 1] !== id) return;
+      if (event.key === 'Escape') {
         event.preventDefault();
         onCloseRef.current();
+      } else {
+        trapFocus(event, panelRef.current);
       }
     };
 
@@ -121,13 +200,12 @@ export function OverlaySheet({
     window.addEventListener('keydown', handleKey);
 
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('popstate', handlePop);
       window.removeEventListener('keydown', handleKey);
       const idx = overlayStack.indexOf(id);
       if (idx !== -1) overlayStack.splice(idx, 1);
-      if (overlayStack.length === 0) {
-        document.body.style.overflow = prevOverflow;
-      }
+      unlockBodyScroll();
       if (
         pushedHistory &&
         !closedByPopRef.current &&
@@ -136,6 +214,13 @@ export function OverlaySheet({
       ) {
         try {
           window.history.back();
+        } catch {
+          // ignore
+        }
+      }
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        try {
+          previousFocus.focus();
         } catch {
           // ignore
         }
@@ -154,6 +239,7 @@ export function OverlaySheet({
       }}
     >
       <div
+        ref={panelRef}
         className={`overlay-sheet ${fullscreen ? 'fullscreen' : ''}`}
         role="dialog"
         aria-modal="true"
@@ -166,7 +252,7 @@ export function OverlaySheet({
             </button>
           )}
           <h2 className="sheet-title">{title}</h2>
-          {rightSlot ?? <div style={{ width: 40, flexShrink: 0 }} />}
+          {rightSlot ?? <div style={{ width: 44, flexShrink: 0 }} />}
         </div>
         <div className="sheet-body">{children}</div>
         {footer ? <div className="sheet-footer">{footer}</div> : null}
@@ -197,9 +283,13 @@ export function ConfirmDialog({
   onCancel: () => void;
 }) {
   const idRef = useRef<string>('');
+  const dialogRef = useRef<HTMLDivElement | null>(null);
   const onCancelRef = useRef(onCancel);
+  const pendingRef = useRef(pending);
   const closedByPopRef = useRef(false);
   onCancelRef.current = onCancel;
+  pendingRef.current = pending;
+
   if (!idRef.current) {
     overlayCounter += 1;
     idRef.current = `dialog-${overlayCounter}`;
@@ -210,9 +300,16 @@ export function ConfirmDialog({
   useEffect(() => {
     if (!open) return;
     const id = idRef.current;
+    const previousFocus = document.activeElement as HTMLElement | null;
     closedByPopRef.current = false;
     overlayStack.push(id);
     setZIndex(45 + overlayStack.length * 10);
+    lockBodyScroll();
+
+    const rafId = window.requestAnimationFrame(() => {
+      const focusables = getFocusableElements(dialogRef.current);
+      if (focusables.length > 0) focusables[0].focus();
+    });
 
     let pushedHistory = false;
     try {
@@ -224,24 +321,37 @@ export function ConfirmDialog({
 
     const handlePop = () => {
       if (overlayStack[overlayStack.length - 1] !== id) return;
+      if (pendingRef.current) {
+        try {
+          window.history.pushState({ awOverlay: id }, '');
+        } catch {
+          // ignore
+        }
+        return;
+      }
       closedByPopRef.current = true;
-      if (!pending) onCancelRef.current();
+      onCancelRef.current();
     };
 
     const handleKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && overlayStack[overlayStack.length - 1] === id && !pending) {
+      if (overlayStack[overlayStack.length - 1] !== id) return;
+      if (event.key === 'Escape' && !pendingRef.current) {
         event.preventDefault();
         onCancelRef.current();
+      } else {
+        trapFocus(event, dialogRef.current);
       }
     };
 
     window.addEventListener('popstate', handlePop);
     window.addEventListener('keydown', handleKey);
     return () => {
+      window.cancelAnimationFrame(rafId);
       window.removeEventListener('popstate', handlePop);
       window.removeEventListener('keydown', handleKey);
       const idx = overlayStack.indexOf(id);
       if (idx !== -1) overlayStack.splice(idx, 1);
+      unlockBodyScroll();
       if (
         pushedHistory &&
         !closedByPopRef.current &&
@@ -254,8 +364,15 @@ export function ConfirmDialog({
           // ignore
         }
       }
+      if (previousFocus && typeof previousFocus.focus === 'function') {
+        try {
+          previousFocus.focus();
+        } catch {
+          // ignore
+        }
+      }
     };
-  }, [open, pending]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -267,7 +384,13 @@ export function ConfirmDialog({
         if (e.target === e.currentTarget && !pending) onCancel();
       }}
     >
-      <div className="overlay-dialog" role="alertdialog" aria-modal="true" aria-label={title}>
+      <div
+        ref={dialogRef}
+        className="overlay-dialog"
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+      >
         <h3 className="overlay-dialog-title">{title}</h3>
         <p className="overlay-dialog-desc">{description}</p>
         <div className="overlay-dialog-actions">
@@ -288,6 +411,72 @@ export function ConfirmDialog({
             {pending ? '处理中…' : confirmLabel}
           </button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+export function ColorBadges({
+  colors,
+  showMode = false,
+}: {
+  colors: ColorInfo;
+  showMode?: boolean;
+}) {
+  const values = getPrimaryColorValues(colors);
+  const modeSuffix =
+    showMode && colors.mode === 'main_with_accent'
+      ? '（主+辅）'
+      : showMode && colors.mode === 'multicolor'
+        ? '（多色）'
+        : '';
+  return (
+    <span className="color-badge-inline">
+      <span className="color-dots-stack" aria-hidden="true">
+        {values.slice(0, 3).map((val) => {
+          const sw = COLOR_SWATCHES[val];
+          return (
+            <span
+              key={val}
+              className="swatch-mini"
+              style={{
+                background: sw?.bg ?? '#9aa3ab',
+                borderColor: sw?.border ?? 'rgba(29,34,40,0.22)',
+              }}
+            />
+          );
+        })}
+      </span>
+      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+        {formatColorSummary(colors)}
+        {modeSuffix}
+      </span>
+    </span>
+  );
+}
+
+export function TempRangeBar({ range }: { range?: TemperatureRange }) {
+  const text = formatTempRange(range);
+  if (!text || !range) return <span>未设</span>;
+  const minBound = -15;
+  const maxBound = 35;
+  const span = maxBound - minBound;
+  const lo = Math.max(minBound, Math.min(maxBound, range.minC ?? minBound));
+  const hi = Math.max(lo, Math.min(maxBound, range.maxC ?? maxBound));
+  const leftPct = ((lo - minBound) / span) * 100;
+  const widthPct = Math.max(8, ((hi - lo) / span) * 100);
+  return (
+    <div className="temp-bar-wrap">
+      <span className="tabular">{text}</span>
+      <div
+        className="temp-bar-track"
+        role="img"
+        aria-label={`适穿温度 ${text}`}
+      >
+        <div
+          className="temp-bar-active"
+          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
+        />
       </div>
     </div>
   );
@@ -463,11 +652,9 @@ export function SlidingSegments<T extends string>({
 
 export function AppHeader({
   title,
-  subtitle,
   onOpenSettings,
 }: {
   title: string;
-  subtitle?: string;
   onOpenSettings: () => void;
 }) {
   return (
@@ -475,7 +662,6 @@ export function AppHeader({
       <div className="app-header-inner">
         <div className="app-title-group">
           <h1 className="app-title">{title}</h1>
-          {subtitle ? <span className="app-subtitle tabular">{subtitle}</span> : null}
         </div>
         <button
           type="button"

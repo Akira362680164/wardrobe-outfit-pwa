@@ -88,6 +88,7 @@ export function OutfitsView({
 
   const [month, setMonth] = useState(() => currentYearMonth());
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
+  const [confirmRemovePlan, setConfirmRemovePlan] = useState<PlanEntry | null>(null);
 
   const [activeTripSlug, setActiveTripSlug] = useState<string | null>(initialTripSlug ?? null);
   const [groupMode, setGroupMode] = useState<'day' | 'category'>('day');
@@ -418,10 +419,19 @@ export function OutfitsView({
                   const hasWorn = dayPlans.some((p) => p.status === 'worn');
                   const hasPrimary = dayPlans.some((p) => p.role === 'primary' && p.status !== 'worn');
                   const hasBackup = dayPlans.some((p) => p.role === 'backup');
+                  const statusParts: string[] = [];
+                  if (hasWorn) statusParts.push('已穿');
+                  if (hasPrimary) statusParts.push('主计划');
+                  if (hasBackup) statusParts.push('有备选');
+                  const { dateLabel } = formatDateWithWeekday(dateStr);
+                  const ariaLabel = statusParts.length > 0
+                    ? `${dateLabel}，${statusParts.join('、')}`
+                    : `${dateLabel}，暂无计划`;
                   return (
                     <button
                       key={dateStr}
                       type="button"
+                      aria-label={ariaLabel}
                       className={`calendar-day tabular ${dateStr === todayStr ? 'today' : ''} ${
                         selectedDate === dateStr ? 'selected' : ''
                       }`}
@@ -486,18 +496,22 @@ export function OutfitsView({
                 <h2 className="section-title" style={{ marginBottom: 4 }}>{activeTrip.title}</h2>
                 <div className="section-meta tabular" style={{ marginBottom: 4 }}>{activeTrip.dates}</div>
                 <div className="section-meta" style={{ marginBottom: 12 }}>{activeTrip.locationSummary}</div>
-                <div className="trip-progress-track">
+                <div
+                  className="trip-progress-track"
+                  role="progressbar"
+                  aria-label="打包进度"
+                  aria-valuemin={0}
+                  aria-valuemax={activeTrip.items.length}
+                  aria-valuenow={activeTrip.items.filter((i) => i.checked).length}
+                >
                   <div
                     className="trip-progress-fill"
                     style={{
-                      width: `${
+                      transform: `scaleX(${
                         activeTrip.items.length > 0
-                          ? Math.round(
-                              (activeTrip.items.filter((i) => i.checked).length / activeTrip.items.length) *
-                                100,
-                            )
+                          ? activeTrip.items.filter((i) => i.checked).length / activeTrip.items.length
                           : 0
-                      }%`,
+                      })`,
                     }}
                   />
                 </div>
@@ -529,13 +543,15 @@ export function OutfitsView({
                         <div key={item.id} className={`packing-row ${item.checked ? 'checked' : ''}`}>
                           <button
                             type="button"
-                            className={`packing-check ${item.checked ? 'checked' : ''}`}
+                            className="packing-check-hit"
                             aria-label={item.checked ? `取消勾选 ${item.label}` : `勾选 ${item.label}`}
                             aria-pressed={item.checked}
                             disabled={pendingKey !== null}
                             onClick={() => void handleTogglePacking(activeTrip, item)}
                           >
-                            {item.checked ? <Check size={14} /> : null}
+                            <span className={`packing-check ${item.checked ? 'checked' : ''}`}>
+                              {item.checked ? <Check size={14} /> : null}
+                            </span>
                           </button>
                           {g ? (
                             <button
@@ -604,10 +620,17 @@ export function OutfitsView({
                         {done} / {total}
                       </span>
                     </div>
-                    <div className="trip-progress-track">
+                    <div
+                      className="trip-progress-track"
+                      role="progressbar"
+                      aria-label="打包进度"
+                      aria-valuemin={0}
+                      aria-valuemax={total}
+                      aria-valuenow={done}
+                    >
                       <div
                         className="trip-progress-fill"
-                        style={{ width: `${total > 0 ? Math.round((done / total) * 100) : 0}%` }}
+                        style={{ transform: `scaleX(${total > 0 ? done / total : 0})` }}
                       />
                     </div>
                   </button>
@@ -645,8 +668,8 @@ export function OutfitsView({
         {outfitDetailQuery.isLoading ? (
           <div className="skeleton" style={{ aspectRatio: '3 / 4', maxWidth: 300, margin: '0 auto', borderRadius: 22 }} />
         ) : outfitDetailQuery.data ? (
-          <div className="stack">
-            <div className="carousel-stage">
+          <div className="detail-split">
+            <div className="detail-split-media carousel-stage">
               <SmartImage image={outfitDetailQuery.data.coverImage} alt={outfitDetailQuery.data.name} variant="original">
                 <span
                   className={`media-corner-badge ${
@@ -658,6 +681,7 @@ export function OutfitsView({
               </SmartImage>
             </div>
 
+            <div className="stack">
             <div className="card-compact stack">
               <label className="form-field">
                 <span className="form-label">搭配名称</span>
@@ -712,6 +736,7 @@ export function OutfitsView({
                 <Trash2 size={15} />
                 <span>删除这套搭配</span>
               </button>
+            </div>
             </div>
           </div>
         ) : null}
@@ -842,23 +867,7 @@ export function OutfitsView({
                     type="button"
                     className="btn btn-soft btn-sm"
                     disabled={pendingKey !== null}
-                    onClick={async () => {
-                      setPendingKey('cal-rm');
-                      try {
-                        const res = await dataSource.removePlan({
-                          planId: selectedPrimary.id,
-                          expectedRevision: selectedPrimary.revision,
-                          clientMutationId: makeMutationId('cal-rm'),
-                        });
-                        onRecordVersion(res.syncVersion);
-                        await invalidateAllWardrobeQueries(qc);
-                        onToast('已移除该计划', 'info');
-                      } catch (err) {
-                        await handleActionError(err);
-                      } finally {
-                        setPendingKey(null);
-                      }
-                    }}
+                    onClick={() => setConfirmRemovePlan(selectedPrimary)}
                   >
                     <Trash2 size={14} />
                     <span>移除</span>
@@ -908,23 +917,7 @@ export function OutfitsView({
                         className="icon-btn"
                         aria-label={`移除备选 ${b.title}`}
                         disabled={pendingKey !== null}
-                        onClick={async () => {
-                          setPendingKey(`cal-rm-${b.id}`);
-                          try {
-                            const res = await dataSource.removePlan({
-                              planId: b.id,
-                              expectedRevision: b.revision,
-                              clientMutationId: makeMutationId('cal-rm'),
-                            });
-                            onRecordVersion(res.syncVersion);
-                            await invalidateAllWardrobeQueries(qc);
-                            onToast('已移除备选', 'info');
-                          } catch (err) {
-                            await handleActionError(err);
-                          } finally {
-                            setPendingKey(null);
-                          }
-                        }}
+                        onClick={() => setConfirmRemovePlan(b)}
                       >
                         <Trash2 size={15} />
                       </button>
@@ -936,6 +929,36 @@ export function OutfitsView({
           </div>
         )}
       </OverlaySheet>
+
+      <ConfirmDialog
+        open={Boolean(confirmRemovePlan)}
+        title="移除这条穿搭计划？"
+        description={`将从 ${confirmRemovePlan?.date ?? ''} 移除「${confirmRemovePlan?.title ?? ''}」，不会删除衣橱单品或已收藏搭配。`}
+        confirmLabel="确认移除"
+        danger
+        pending={pendingKey === 'cal-rm'}
+        onCancel={() => setConfirmRemovePlan(null)}
+        onConfirm={async () => {
+          if (!confirmRemovePlan) return;
+          setPendingKey('cal-rm');
+          try {
+            const res = await dataSource.removePlan({
+              planId: confirmRemovePlan.id,
+              expectedRevision: confirmRemovePlan.revision,
+              clientMutationId: makeMutationId('cal-rm'),
+            });
+            onRecordVersion(res.syncVersion);
+            await invalidateAllWardrobeQueries(qc);
+            setConfirmRemovePlan(null);
+            onToast('已移除该计划', 'info');
+          } catch (err) {
+            setConfirmRemovePlan(null);
+            await handleActionError(err);
+          } finally {
+            setPendingKey(null);
+          }
+        }}
+      />
     </div>
   );
 }

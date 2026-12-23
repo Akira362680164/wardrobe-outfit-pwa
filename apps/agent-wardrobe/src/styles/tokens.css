@@ -2,13 +2,12 @@
 :root {
   /* Core Palette */
   --color-ink: #1d2228;
-  --color-ink-secondary: rgba(29, 34, 40, 0.78);
-  --color-muted: rgba(29, 34, 40, 0.62);
-  --color-subtle: rgba(29, 34, 40, 0.44);
+  --color-ink-secondary: rgba(29, 34, 40, 0.80);
+  --color-muted: rgba(29, 34, 40, 0.68);
   --color-paper: #fbfbf8;
   --color-mist: #f4f5f3;
   --color-mist-strong: #ebede9;
-  --color-surface: rgba(255, 255, 252, 0.90);
+  --color-surface: rgba(255, 255, 252, 0.88);
   --color-surface-solid: #fffffc;
   --color-surface-muted: rgba(244, 245, 243, 0.85);
   --color-line: rgba(29, 34, 40, 0.10);
@@ -21,7 +20,7 @@
   --color-success: #4a6345;
   --color-success-bg: #5f7058;
   --color-success-soft: rgba(95, 112, 88, 0.14);
-  --color-ai: #9c593e;
+  --color-ai: #945238;
   --color-ai-base: #b97155;
   --color-ai-soft: rgba(185, 113, 85, 0.14);
   --color-shopping: #8c4a62;
@@ -37,10 +36,10 @@
     linear-gradient(180deg, #fbfbf8 0%, #f4f5f3 100%);
 
   /* Glass Surfaces */
-  --glass-top-bg: rgba(251, 251, 248, 0.84);
-  --glass-top-blur: blur(26px) saturate(1.45);
-  --glass-nav-bg: rgba(255, 255, 252, 0.90);
-  --glass-nav-blur: blur(28px) saturate(1.5);
+  --glass-top-bg: rgba(251, 251, 248, 0.78);
+  --glass-top-blur: blur(30px) saturate(1.5);
+  --glass-nav-bg: rgba(255, 255, 252, 0.82);
+  --glass-nav-blur: blur(30px) saturate(1.5);
 
   /* Concentric Radii */
   --radius-card: 28px;

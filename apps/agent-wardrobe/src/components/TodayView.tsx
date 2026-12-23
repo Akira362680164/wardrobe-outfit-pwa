@@ -366,15 +366,22 @@ export function TodayView({
                   {today.nextTrip.checked} / {today.nextTrip.total}
                 </span>
               </div>
-              <div className="trip-progress-track">
+              <div
+                className="trip-progress-track"
+                role="progressbar"
+                aria-label="打包进度"
+                aria-valuemin={0}
+                aria-valuemax={today.nextTrip.total}
+                aria-valuenow={today.nextTrip.checked}
+              >
                 <div
                   className="trip-progress-fill"
                   style={{
-                    width: `${
+                    transform: `scaleX(${
                       today.nextTrip.total > 0
-                        ? Math.round((today.nextTrip.checked / today.nextTrip.total) * 100)
+                        ? today.nextTrip.checked / today.nextTrip.total
                         : 0
-                    }%`,
+                    })`,
                   }}
                 />
               </div>

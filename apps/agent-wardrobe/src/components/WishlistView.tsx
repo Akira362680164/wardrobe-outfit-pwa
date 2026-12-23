@@ -4,7 +4,6 @@ import {
   ActionError,
   buildWishlistPatch,
   extractDomain,
-  formatColorSummary,
   formatPrice,
   getCategoryLabel,
   getSeasonLabel,
@@ -33,6 +32,7 @@ import {
   Trash2,
 } from './Icons';
 import {
+  ColorBadges,
   ConfirmDialog,
   EmptyState,
   ErrorBlock,
@@ -148,7 +148,10 @@ export function WishlistView({
       return;
     }
     const msg = err instanceof Error ? err.message : '操作失败，请重试';
-    if (keepDraft) setFormError(msg);
+    if (keepDraft) {
+      setFormError(msg);
+      return;
+    }
     onToast(msg, 'error');
   };
 
@@ -405,8 +408,8 @@ export function WishlistView({
             disabled={pendingAction !== null}
           />
         ) : item ? (
-          <div className="stack">
-            <div className="carousel-stage">
+          <div className="detail-split">
+            <div className="detail-split-media carousel-stage">
               <SmartImage image={item.images[0]} alt={item.name} variant="original">
                 <span className={`media-corner-badge ${verdictCornerClass(item.assessment?.verdict)}`}>
                   {VERDICT_LABELS[item.assessment?.verdict ?? 'unknown']}
@@ -414,6 +417,7 @@ export function WishlistView({
               </SmartImage>
             </div>
 
+            <div className="stack">
             {item.assessment ? (
               <section className="card-compact stack">
                 <div className="row-between">
@@ -519,8 +523,7 @@ export function WishlistView({
                     href={item.productUrl}
                     target="_blank"
                     rel="noreferrer"
-                    className="row"
-                    style={{ fontSize: 12, fontWeight: 600 }}
+                    className="tap-link"
                   >
                     <span>查看原链接</span>
                     <ExternalLink size={13} />
@@ -534,7 +537,9 @@ export function WishlistView({
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">颜色</span>
-                  <span className="detail-kv-v">{formatColorSummary(item.colors)}</span>
+                  <span className="detail-kv-v">
+                    <ColorBadges colors={item.colors} showMode />
+                  </span>
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">季节</span>
@@ -615,6 +620,7 @@ export function WishlistView({
                 <Trash2 size={15} />
                 <span>删除这条种草</span>
               </button>
+            </div>
             </div>
           </div>
         ) : null}

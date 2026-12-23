@@ -10,9 +10,7 @@ import {
 import {
   ActionError,
   buildGarmentPatch,
-  formatColorSummary,
   formatPrice,
-  formatTempRange,
   garmentToDraft,
   getCategoryLabel,
   getGarmentStatusLabel,
@@ -44,12 +42,14 @@ import {
   X,
 } from './Icons';
 import {
+  ColorBadges,
   ConfirmDialog,
   EmptyState,
   ErrorBlock,
   OverlaySheet,
   SkeletonGrid,
   SmartImage,
+  TempRangeBar,
 } from './UiPrimitives';
 
 function statusBadgeClass(status: GarmentStatus): string {
@@ -63,6 +63,7 @@ export function GarmentDetailSheet({
   locations,
   onClose,
   onToast,
+  onClearToasts,
   onRecordVersion,
   onDisconnected,
 }: {
@@ -70,6 +71,7 @@ export function GarmentDetailSheet({
   locations: ClosetLocation[];
   onClose: () => void;
   onToast: (text: string, kind?: 'info' | 'success' | 'warn' | 'error') => void;
+  onClearToasts?: () => void;
   onRecordVersion: (version: number) => void;
   onDisconnected: () => void;
 }) {
@@ -151,7 +153,10 @@ export function GarmentDetailSheet({
       return;
     }
     const msg = err instanceof Error ? err.message : '操作失败，请重试';
-    if (keepDraft) setFormError(msg);
+    if (keepDraft) {
+      setFormError(msg);
+      return;
+    }
     onToast(msg, 'error');
   };
 
@@ -343,8 +348,8 @@ export function GarmentDetailSheet({
             disabled={pendingAction !== null}
           />
         ) : garment ? (
-          <div className="stack">
-            <div className="carousel-wrap">
+          <div className="detail-split">
+            <div className="detail-split-media carousel-wrap">
               <div className="carousel-stage">
                 <SmartImage
                   image={activeImg}
@@ -415,7 +420,10 @@ export function GarmentDetailSheet({
                     type="button"
                     className="btn btn-soft btn-sm"
                     disabled={pendingAction !== null}
-                    onClick={() => setConfirmDeleteImgId(activeImg.assetId)}
+                    onClick={() => {
+                      onClearToasts?.();
+                      setConfirmDeleteImgId(activeImg.assetId);
+                    }}
                   >
                     <Trash2 size={14} />
                     <span>删除这张图</span>
@@ -424,6 +432,7 @@ export function GarmentDetailSheet({
               ) : null}
             </div>
 
+            <div className="stack">
             {garment.needsReview ? (
               <div className="info-banner warn">
                 <span>AI 刚入库，核对分类和颜色无误后可点右上角编辑确认保存。</span>
@@ -445,7 +454,9 @@ export function GarmentDetailSheet({
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">颜色</span>
-                  <span className="detail-kv-v">{formatColorSummary(garment.colors)}</span>
+                  <span className="detail-kv-v">
+                    <ColorBadges colors={garment.colors} showMode />
+                  </span>
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">季节</span>
@@ -461,9 +472,9 @@ export function GarmentDetailSheet({
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">适穿温度</span>
-                  <span className="detail-kv-v tabular">
-                    {formatTempRange(garment.temperatureRange) || '未设'}
-                  </span>
+                  <div className="detail-kv-v">
+                    <TempRangeBar range={garment.temperatureRange} />
+                  </div>
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">位置</span>
@@ -547,11 +558,15 @@ export function GarmentDetailSheet({
               <button
                 type="button"
                 className="btn-danger-text"
-                onClick={() => setConfirmDeleteOpen(true)}
+                onClick={() => {
+                  onClearToasts?.();
+                  setConfirmDeleteOpen(true);
+                }}
               >
                 <Trash2 size={15} />
                 <span>删除这件单品</span>
               </button>
+            </div>
             </div>
           </div>
         ) : null}
@@ -690,7 +705,7 @@ export function WardrobeView({
           {activeFilterCount > 0 ? (
             <button
               type="button"
-              style={{ color: 'var(--color-primary)', fontWeight: 600 }}
+              className="tap-link"
               onClick={clearFilters}
             >
               清空筛选
@@ -771,6 +786,8 @@ export function WardrobeView({
                   <span className={`media-corner-badge ${statusBadgeClass(g.status)}`}>
                     {getGarmentStatusLabel(g.status)}
                   </span>
+                ) : g.needsReview ? (
+                  <span className="media-corner-badge ai">待确认</span>
                 ) : null}
               </SmartImage>
               <div className="item-card-body">
@@ -778,7 +795,7 @@ export function WardrobeView({
                 <div className="item-card-meta tabular">
                   <span>{getCategoryLabel(g.category)}</span>
                   <span>·</span>
-                  <span>{formatColorSummary(g.colors)}</span>
+                  <ColorBadges colors={g.colors} />
                 </div>
               </div>
             </button>

@@ -157,10 +157,10 @@ export function buildCollageSvgUrl(
 ): string {
   const items = tiles.slice(0, 4);
   const positions = [
-    { x: 18, y: 20, w: 128, h: 162 },
-    { x: 154, y: 20, w: 128, h: 162 },
-    { x: 18, y: 190, w: 128, h: 162 },
-    { x: 154, y: 190, w: 128, h: 162 },
+    { x: 18, y: 24, w: 128, h: 170 },
+    { x: 154, y: 24, w: 128, h: 170 },
+    { x: 18, y: 206, w: 128, h: 170 },
+    { x: 154, y: 206, w: 128, h: 170 },
   ];
   const cells = items
     .map((tile, idx) => {
@@ -179,10 +179,9 @@ export function buildCollageSvgUrl(
     })
     .join('');
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400" aria-label="${escapeXml(title)}">
     <rect width="300" height="400" fill="#fbfbf8"/>
     ${cells}
-    <text x="150" y="382" text-anchor="middle" font-family="sans-serif" font-size="13" font-weight="600" fill="rgba(29,34,40,0.68)">${escapeXml(title.slice(0, 14))}</text>
   </svg>`;
   return encodeSvg(svg);
 }
