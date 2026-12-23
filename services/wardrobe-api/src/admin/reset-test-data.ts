@@ -31,6 +31,7 @@ export const USER_DATA_TABLES = [
   "garments",
   "locations",
   "wardrobes",
+  "personal_agent_mutations",
   "personal_agent_grants",
   "refresh_tokens",
   "device_sessions",

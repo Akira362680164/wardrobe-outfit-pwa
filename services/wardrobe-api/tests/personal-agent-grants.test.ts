@@ -15,6 +15,8 @@ function harness() {
   const active = new Map([["a", grantA], ["b", grantB]]);
   const grants = {
     authenticate: vi.fn(async (header?: string) => header === "Bearer a" ? active.get("a") ?? null : header === "Bearer b" ? active.get("b") ?? null : null),
+    isActive: vi.fn(async (userId: string, grantId: string) => [...active.values()].some((grant) => grant.userId === userId && grant.id === grantId)),
+    recordMutation: vi.fn(async () => true),
     revoke: vi.fn(async (uid: string, id: string) => {
       const key = id === grantA.id ? "a" : "b";
       if (active.get(key)?.userId !== uid) return false;
@@ -39,7 +41,7 @@ function harness() {
       { assetId: "50000000-0000-4000-8000-000000000002", variant: "thumbnail" },
     ] })),
     uploadTemporary: vi.fn(async () => ({ status: "uploaded" })),
-    download: vi.fn(async () => ({ mimeType: "image/png", sizeBytes: 3, sha256: "abc", stream: Readable.from([Buffer.from("png")]) })),
+    downloadGarmentImage: vi.fn(async () => ({ mimeType: "image/png", sizeBytes: 3, sha256: "abc", stream: Readable.from([Buffer.from("png")]) })),
   } as any;
   const app = Fastify();
   registerPersonalAgentRoutes(app, grants, session, query, command, assets);
@@ -56,6 +58,8 @@ describe("personal Muse grants", () => {
     expect(response.headers["cache-control"]).toBe("no-store");
     expect(response.json()).toEqual(created);
     expect(h.grants.create).toHaveBeenCalledWith({ userId: userA, client: "muse", label: "Muse test", scopes: ["wardrobe:read"] });
+    const missingRead = await h.app.inject({ method: "POST", url: "/api/agent/grants", headers: { authorization: "Bearer owner-a" }, payload: { client: "muse", label: "Write only", scopes: ["wardrobe:write"] } });
+    expect(missingRead.statusCode).toBe(400);
     const listed = await h.app.inject({ method: "GET", url: "/api/agent/grants", headers: { authorization: "Bearer owner-a" } });
     expect(listed.body).not.toContain("one-time-secret");
     await h.app.close();
@@ -94,6 +98,13 @@ describe("personal Muse grants", () => {
     expect(h.assets.createTemporarySession).toHaveBeenCalledWith(expect.objectContaining({ userId: userA, entityType: "garment" }));
     expect(h.assets.uploadTemporary).toHaveBeenCalledWith(expect.objectContaining({ userId: userA }));
     expect(h.command.create).toHaveBeenCalledWith(expect.objectContaining({ userId: userA, deviceId: `agent:${grantA.id}` }));
+    const firstCommand = vi.mocked(h.command.create).mock.calls[0]?.[0] as any;
+    expect(firstCommand.command.clientMutationId).not.toBe(garment);
+    expect(h.assets.createTemporarySession).toHaveBeenCalledWith(expect.objectContaining({ clientMutationId: firstCommand.command.clientMutationId }));
+    vi.mocked(h.grants.recordMutation).mockResolvedValueOnce(false);
+    const collision = await h.app.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer a" }, payload: { action: "createGarment", args: { clientMutationId: garment, payload: { name: "Different content" } } } });
+    expect(collision.statusCode).toBe(409);
+    expect(h.command.create).toHaveBeenCalledTimes(1);
     const readonlyApp = Fastify();
     const readonlyGrant = { ...grantA, scopes: ["wardrobe:read"] };
     const readonlyGrants = { authenticate: vi.fn(async (header?: string) => header === "Bearer read-only" ? readonlyGrant : null) } as unknown as PersonalAgentGrantService;
@@ -116,6 +127,34 @@ describe("personal Muse grants", () => {
     const mcp = await h.app.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer a" }, payload: { jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "get_garment", arguments: { id: garment } } } });
     expect(mcp.statusCode).toBe(500);
     expect(mcp.body).not.toContain("secret-user-payload");
+    await h.app.close();
+  });
+
+  it("returns 403 for missing scopes and rechecks write authorization before commit", async () => {
+    const h = harness();
+    const noReadGrant = { ...grantA, scopes: ["wardrobe:write"] };
+    vi.mocked(h.grants.authenticate).mockResolvedValueOnce(noReadGrant as any);
+    const version = await h.app.inject({ method: "GET", url: "/api/sync-version", headers: { authorization: "Bearer a" } });
+    expect(version.statusCode).toBe(403);
+    vi.mocked(h.grants.authenticate).mockResolvedValueOnce(noReadGrant as any);
+    const syncAction = await h.app.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer a" }, payload: { action: "getSyncVersion" } });
+    expect(syncAction.statusCode).toBe(403);
+    vi.mocked(h.grants.authenticate).mockResolvedValueOnce(noReadGrant as any);
+    const createWithoutRead = await h.app.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer a" }, payload: { action: "createGarment", args: { clientMutationId: garment, payload: { name: "Write only" } } } });
+    expect(createWithoutRead.statusCode).toBe(403);
+    vi.mocked(h.grants.authenticate).mockResolvedValueOnce({ ...grantA, scopes: ["wardrobe:read"] } as any);
+    const image = await h.app.inject({ method: "GET", url: "/api/agent/assets/50000000-0000-4000-8000-000000000001/original/content", headers: { authorization: "Bearer a" } });
+    expect(image.statusCode).toBe(403);
+    vi.mocked(h.grants.isActive).mockResolvedValueOnce(false);
+    const create = await h.app.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer a" }, payload: { action: "createGarment", args: { clientMutationId: garment, payload: { name: "Late revoke" } } } });
+    expect(create.statusCode).toBe(401);
+    expect(h.command.create).not.toHaveBeenCalled();
+    const noReadApp = Fastify();
+    const noReadGrants = { authenticate: vi.fn(async () => noReadGrant) } as any;
+    registerPersonalAgentRoutes(noReadApp, noReadGrants, h.session, {} as any, {} as any, {} as any);
+    const tools = await noReadApp.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer no-read" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
+    expect(tools.json().result.tools).toEqual([]);
+    await noReadApp.close();
     await h.app.close();
   });
 });

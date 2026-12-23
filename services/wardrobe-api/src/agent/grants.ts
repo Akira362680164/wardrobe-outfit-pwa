@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
-import { personalAgentGrants } from "../db/schema.js";
+import { personalAgentGrants, personalAgentMutations, users } from "../db/schema.js";
 import type * as schema from "../db/schema.js";
 import { getDb } from "../db/client.js";
 import { generateOpaqueToken, hashToken } from "../security/token-hash.js";
@@ -51,14 +51,41 @@ export class PersonalAgentGrantService {
       id: personalAgentGrants.id, userId: personalAgentGrants.userId,
       client: personalAgentGrants.client, label: personalAgentGrants.label,
       scopes: personalAgentGrants.scopes,
-    }).from(personalAgentGrants).where(and(
+    }).from(personalAgentGrants).innerJoin(users, eq(users.id, personalAgentGrants.userId)).where(and(
       eq(personalAgentGrants.tokenHash, hashToken(match[1])),
       eq(personalAgentGrants.client, "muse"),
       isNull(personalAgentGrants.revokedAt),
+      isNull(users.disabledAt),
     )).limit(1);
     if (!row) return null;
     void this.db().update(personalAgentGrants).set({ lastUsedAt: new Date() }).where(eq(personalAgentGrants.id, row.id)).catch(() => {});
     return row;
+  }
+
+  async isActive(userId: string, grantId: string, scopes: AgentScope[] = []): Promise<boolean> {
+    const [row] = await this.db().select({ scopes: personalAgentGrants.scopes })
+      .from(personalAgentGrants)
+      .innerJoin(users, eq(users.id, personalAgentGrants.userId))
+      .where(and(
+        eq(personalAgentGrants.id, grantId),
+        eq(personalAgentGrants.userId, userId),
+        isNull(personalAgentGrants.revokedAt),
+        isNull(users.disabledAt),
+      )).limit(1);
+    return Boolean(row && scopes.every((scope) => row.scopes.includes(scope)));
+  }
+
+  async recordMutation(input: { grantId: string; clientMutationId: string; mutationId: string; requestHash: string }): Promise<boolean> {
+    await this.db().insert(personalAgentMutations).values(input).onConflictDoNothing({
+      target: [personalAgentMutations.grantId, personalAgentMutations.clientMutationId],
+    });
+    const [row] = await this.db().select({ requestHash: personalAgentMutations.requestHash })
+      .from(personalAgentMutations)
+      .where(and(
+        eq(personalAgentMutations.grantId, input.grantId),
+        eq(personalAgentMutations.clientMutationId, input.clientMutationId),
+      )).limit(1);
+    return row?.requestHash === input.requestHash;
   }
 
   private db(): NodePgDatabase<typeof schema> { return this.injectedDb ?? getDb(); }

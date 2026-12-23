@@ -104,6 +104,22 @@ export const personalAgentGrants = pgTable(
   }),
 );
 
+export const personalAgentMutations = pgTable(
+  "personal_agent_mutations",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    grantId: uuid("grant_id").notNull().references(() => personalAgentGrants.id, { onDelete: "cascade" }),
+    clientMutationId: uuid("client_mutation_id").notNull(),
+    mutationId: uuid("mutation_id").notNull(),
+    requestHash: text("request_hash").notNull(),
+    ...timestamps,
+  },
+  (table) => ({
+    grantMutationUnique: uniqueIndex("personal_agent_mutations_grant_client_unique").on(table.grantId, table.clientMutationId),
+    derivedMutationUnique: uniqueIndex("personal_agent_mutations_mutation_unique").on(table.mutationId),
+  }),
+);
+
 export const accountDeletionAuthorizations = pgTable(
   "account_deletion_authorizations",
   {

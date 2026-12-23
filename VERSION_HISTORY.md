@@ -13,6 +13,12 @@
 - 更新 `apps/agent-wardrobe/MUSE_INTEGRATION.md`；`sharp@0.34.5` 为生成受控缩略图所需的唯一新增依赖，锁文件包含 Linux x64 原生包。测试层固定 3 项既有推荐 realtime fixture 时钟，修正测试日期过期造成的非确定失败，推荐生产逻辑未改。
 - 验证：API `test`（40 个文件、352 项通过）、`typecheck`、`build`、隔离 PostgreSQL + 本机文件存储测试（2 项通过）、`git diff --check`。风险 High（新授权接口、数据库迁移与图片写入）；未在生产迁移或部署，集成和线上验收由主 Session 按生产部署流程执行。
 
+## 2026-12-23 / v2.1.35-test / Luna — Muse 授权边界复核
+
+- 停用用户的授权立即失效；所有新授权必须有 `wardrobe:read`，同步与图片接口缺少 scope 时返回 `403`，MCP 工具列表按实际权限显示。Muse 图片只允许读取绑定到该用户未删除衣物的资产。
+- `createGarment` 的幂等键按 grant 和操作派生，不能命中用户其他命令回执；每个 grant 保存请求指纹，同 ID 不同内容返回 `409`，提交前复核授权状态。新增迁移 `0028_personal_agent_mutations.sql`。
+- PostgreSQL 回归测试要求显式提供本机 `wardrobe_test` 或 `wardrobe_agent_test` 连接；无环境变量时测试在创建数据库连接前停止。完整 API 测试 40 文件/353 项通过，API typecheck/build 通过，隔离 PostgreSQL 图片与授权测试 2 项通过，`git diff --check` 通过。风险 High；生产未迁移或部署。
+
 ## 2026-12-23 / v2.1.35-test / Antigravity — Agent 衣橱前端（Muse 空间 / Dot Site）设计与实现
 
 - 新增设计文档 `docs/designs/agent-wardrobe-frontend.md`、领域字典生成脚本 `scripts/generate-agent-wardrobe-catalog.mjs`（根目录 `package.json` 增 `catalog:agent-wardrobe:generate` / `:check`）及独立共享前端 `apps/agent-wardrobe/`（Vite 6 + React 18 + TS strict + React Query + lucide-react，根目录 `tsconfig.json` 已排除该目录）。两端共用一套代码，通过构建时模式切换 `mock` / `muse`（`./actions`）/ `dot`（`/api/actions`），含 4 Tab（今日/衣橱/搭配/种草）、完整属性编辑与删除、设置 Sheet（Muse Token 只写不读）以及 `README.md` / `MUSE_INTEGRATION.md` / `DOT_INTEGRATION.md`。

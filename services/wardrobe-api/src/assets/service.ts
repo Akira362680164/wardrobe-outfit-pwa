@@ -246,6 +246,24 @@ export class AssetService {
     }
   }
 
+  async downloadGarmentImage(input: { assetId: string; variant: AssetVariant; userId: string }) {
+    const existing = await this.getOwnedAsset(input.assetId, input.userId);
+    if (existing.deletedAt) throw new AssetApiError(404, "asset_not_found", "衣物图片不存在");
+    const [binding] = await this.database().select({ ownerEntityId: assetBindings.ownerEntityId }).from(assetBindings).where(and(
+      eq(assetBindings.assetId, input.assetId),
+      eq(assetBindings.userId, input.userId),
+      eq(assetBindings.ownerEntityType, "garment"),
+    )).limit(1);
+    if (!binding) throw new AssetApiError(404, "asset_not_found", "衣物图片不存在");
+    const [garment] = await this.database().select({ id: garments.id }).from(garments).where(and(
+      eq(garments.id, binding.ownerEntityId),
+      eq(garments.userId, input.userId),
+      isNull(garments.deletedAt),
+    )).limit(1);
+    if (!garment) throw new AssetApiError(404, "asset_not_found", "衣物图片不存在");
+    return this.download(input);
+  }
+
   async deleteAsset(input: { assetId: string; userId: string }): Promise<AssetDeleteResponse> {
     const existing = await this.getOwnedAsset(input.assetId, input.userId);
     const deletedAt = existing.deletedAt ?? new Date();

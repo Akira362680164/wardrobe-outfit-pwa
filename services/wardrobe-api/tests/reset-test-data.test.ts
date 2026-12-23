@@ -71,10 +71,10 @@ describe("test data reset guard", () => {
     ]) {
       expect(USER_DATA_TABLES).toContain(table);
     }
-    expect(USER_DATA_TABLES).toHaveLength(40);
+    expect(USER_DATA_TABLES).toHaveLength(41);
   });
 
-  it("clears all 40 isolated-schema tables and referenced assets without touching public", async () => {
+  it("clears all 41 isolated-schema tables and referenced assets without touching public", async () => {
     const counts = Object.fromEntries(
       USER_DATA_TABLES.map((table) => [table, 1]),
     );
@@ -133,9 +133,9 @@ describe("test data reset guard", () => {
     });
     expect(report.databaseCleared).toBe(true);
     expect(report.storageCleared).toBe(true);
-    expect(Object.keys(report.tableCountsBefore)).toHaveLength(40);
-    expect(Object.values(report.tableCountsBefore)).toEqual(Array(40).fill(1));
-    expect(Object.values(report.tableCountsAfter)).toEqual(Array(40).fill(0));
+    expect(Object.keys(report.tableCountsBefore)).toHaveLength(41);
+    expect(Object.values(report.tableCountsBefore)).toEqual(Array(41).fill(1));
+    expect(Object.values(report.tableCountsAfter)).toEqual(Array(41).fill(0));
     expect(deleted).toHaveLength(2);
     expect(publicSentinel.rows).toBe(7);
     expect(
