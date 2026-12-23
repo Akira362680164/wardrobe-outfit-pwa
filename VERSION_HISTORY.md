@@ -7,6 +7,11 @@
 - 查看某次提交详情：`git show <commit>`
 - 新记录继续置顶，默认控制在 3–5 条短 bullet；原始测试日志、命令输出和长证据写入专项 evidence 文档或交由 Git 保存。
 
+## 2026-12-24 / v2.1.35-test / DS Worker — 天气定位 PostgreSQL 测试迁移序号修正
+
+- 修复 `services/wardrobe-api/tests/weather-location.postgres.test.ts` 中仍固定最后一条迁移为 `0026`、总数为 `27` 的过期断言：保留 `0026_recommendation_account_delete` 的位置（倒数第三）与名称核验，新增精确校验 `0027_personal_agent_grants`（idx 27）与 `0028_personal_agent_mutations`（idx 28）的顺序、idx、tag 及总数 29，并同步更新测试名称；其他断言未改。
+- 验证：`git diff --check` 通过；风险 Low。隔离 PostgreSQL 测试（77/78 项修复验收）由主 Agent 执行确认。
+
 ## 2026-12-23 / v2.1.35-test / Luna — Muse 衣橱服务端接入
 
 - 新增按用户隔离的 Muse 授权与撤销、一次性交付的高熵令牌摘要存储、同步版本、受限衣橱 actions 与 Streamable HTTP MCP；创建单品可接收一张图片，服务端写入原图并用 Sharp 生成 WebP 缩略图，重复 mutation 返回原实体。新增迁移 `0027_personal_agent_grants.sql`，授权随用户删除级联清理。

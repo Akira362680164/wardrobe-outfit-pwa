@@ -34,10 +34,12 @@ beforeAll(async () => {
 afterAll(async () => { await pool?.end(); await admin.query(`drop schema if exists ${quote(schema)} cascade`); await admin.query(`drop schema if exists ${quote(upgradeSchema)} cascade`); await admin.end(); }, 30_000);
 
 describe("1D-B fresh and 0020 upgrade migrations", () => {
-  it("creates location/weather/regeneration tables from fresh and registers realtime migration 0024", async () => {
+  it("creates location/weather/regeneration tables from fresh and registers migrations through 0028", async () => {
     const journal = JSON.parse(readFileSync(resolve(migrationsDir, "meta/_journal.json"), "utf8"));
-    expect(journal.entries.at(-1)).toMatchObject({ idx: 26, tag: "0026_recommendation_account_delete" });
-    expect(journal.entries).toHaveLength(27);
+    expect(journal.entries.at(-3)).toMatchObject({ idx: 26, tag: "0026_recommendation_account_delete" });
+    expect(journal.entries.at(-2)).toMatchObject({ idx: 27, tag: "0027_personal_agent_grants" });
+    expect(journal.entries.at(-1)).toMatchObject({ idx: 28, tag: "0028_personal_agent_mutations" });
+    expect(journal.entries).toHaveLength(29);
     for (const table of ["user_location_profiles", "location_date_overrides", "weather_cache"]) expect((await pool.query("select to_regclass($1) as name", [table])).rows[0].name).toBe(table);
     expect((await pool.query("select to_regclass($1) as name", ["recommendation_regeneration_requests"])).rows[0].name).toBe("recommendation_regeneration_requests");
     await createSchema(upgradeSchema); await applyMigrations(upgradeSchema, migrationFiles.filter((file) => !file.startsWith("0021_") && !file.startsWith("0022_") && !file.startsWith("0023_")));
