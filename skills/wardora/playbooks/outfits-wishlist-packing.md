@@ -26,7 +26,7 @@
 - 用户说“看看值不值得买”时先分析对比，仅明确要求收藏种草时调用 `createWishlistItem`（纯文字创建无需 `images:read`，带图另需 `images:read`）。
 - **`assessment`**（`score` 0–100、`verdict`、`summary`、`matchReasons`、`conflictReasons`、`similarOwnedItemIds`、`suggestedOutfits`）必须基于本人真实现有衣物与证据；资料不足标 `unknown`，不伪造匹配。后续重评用 `updateWishlistItem.patch.assessment` + `expectedRevision`。
 - **界面主状态**：常规展示 `interested`（想买）/ `purchased`（已买）/ `rejected`（不考虑）；历史 `archived` 兼容保留不删除、不迁移，常规流程不引导新归档。
-- **买到转入**：确认前先查衣橱防重复；调用 `setWishlistStatus({ id, status: "purchased", expectedRevision, clientMutationId })` 仅转换一次，自动保留图片绑定、来源与属性。种草推荐尺码不当购入尺寸，到手确认实尺码后再记成衣实寸。
+- **买到转入**：确认前先查衣橱防重复；若已有同一实物，不重复转换或删除任一实体，报告关联冲突。仅无重复时调用 `setWishlistStatus({ id, status: "purchased", expectedRevision, clientMutationId })` 仅转换一次，自动保留图片绑定、来源与属性。种草推荐尺码不当购入尺寸，到手确认实尺码后再记成衣实寸。
 
 ## 四、行程打包清单（`upsertPackingList` / `deletePackingList` / `togglePackingItem`）
 

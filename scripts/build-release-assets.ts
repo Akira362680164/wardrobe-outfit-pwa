@@ -186,6 +186,7 @@ function main() {
   cpSync(join(ROOT, "docs/MUSE_WARDROBE_NATIVE_TOOL_SCHEMAS.json"), join(museStage, "schemas/MUSE_WARDROBE_NATIVE_TOOL_SCHEMAS.json"));
   cpSync(join(ROOT, "apps/agent-wardrobe/host/wardrobe-host.mjs"), join(museStage, "host-reference/wardrobe-host.mjs"));
   cpSync(join(ROOT, "apps/agent-wardrobe/host/README.md"), join(museStage, "host-reference/README.md"));
+  cpSync(join(ROOT, "docs/muse-host-image-paths"), join(museStage, "host-reference/image-paths"), { recursive: true });
   writeFileSync(join(museStage, "release-version.json"), releaseStampJson);
   writeFileSync(
     join(museStage, "MUSE_UPGRADE_GUIDE.md"),
@@ -194,7 +195,7 @@ function main() {
       `- 必先确认云端 \`getConnectionStatus()\` / \`/api/version\` 的 \`releaseVersion >= ${config.minBackendVersion}\`。\n` +
       `- 保全既有 Space ID、个人独立 Token、投影缓存与 \`outbox\`（全部 \`pending\`/\`conflict\`/\`failed\`）。\n` +
       `- 用 \`frontend-dist/\` 原位替换 Space 前端；用 \`skills/wardora/\` 替代旧 \`muse-wardrobe-intake\`；刷新连接器至 ${fullSchemas.length} 工具。\n` +
-      `- 女朋友独立账号仅需安装 \`skills/wardora/\`（或独立的 \`wardora-skill-${ver}.zip\`）并刷新自己的工具目录。\n`,
+      `- 仅升级 Skill 的账号（即使已有 Space）只需安装 \`skills/wardora/\`（或独立的 \`wardora-skill-${ver}.zip\`）并刷新自己的工具目录，不必覆盖现有 Space 前端或重新授权。\n- 如图片待同步，先核对现有宿主路径、缓存与真实页面；参照 \`host-reference/image-paths/\`，不是实际宿主源码，禁止盲目覆盖。\n`,
   );
   sanitizeScanDir(museStage);
   const museFile = `wardora-muse-bundle-${ver}.zip`;

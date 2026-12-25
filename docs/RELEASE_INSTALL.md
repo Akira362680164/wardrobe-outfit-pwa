@@ -11,7 +11,7 @@
 | `wardora-backend-runtime-vX.Y.Z.tar.gz` | 云端 `wardrobe-cloud` 运行时构建包 |
 | `wardora-muse-bundle-vX.Y.Z.zip` | Muse Space 原位升级包（`frontend-dist/` + `skills/wardora/` + `schemas/` + `host-reference/`） |
 | `wardora-dot-bundle-vX.Y.Z.zip` | Dot Site 原位热更新包（脱敏 Worker + `dist/client/` + `dist/server/` + `hosting.example.json`） |
-| `wardora-skill-vX.Y.Z.zip` | 纯对话 Agent / 独立账号专用 Skill 包（`skills/wardora/`） |
+| `wardora-skill-vX.Y.Z.zip` | 仅升级 Skill（包括有 Space 的账号）/ 纯对话 Agent 专用 Skill 包（`skills/wardora/`） |
 | `wardora-schemas-vX.Y.Z.json` | 完整 MCP 工具 Schema JSON |
 
 所有公共包均经过 CI 脱敏门禁，不包含任何私钥、JWT、Token、真实 `project_id`、私有域名、`.env`、真实 `hosting.json` 或 APK。
@@ -44,7 +44,7 @@
    ```
    脚本会自动：校验 `SHA256SUMS.txt` 与 `release-manifest.json` → `pg_dump` 备份与隔离恢复实测 → 构建镜像并执行 3 次受控真实和风 Weather v1 探测 → 无停机滚动替换 `wardrobe-api` 与 `recommendation-worker` → 验证公网与双真实 owner 只读及 11 项完整性（任一步失败自动回滚）。
 2. **Muse（本人及女朋友账号）/ Dot 一句话对齐**：
-   - 发给你的 Muse 和女朋友的 Muse（均有 Space 页面，各自保留自己的 Space ID、`outbox` 与独立 Token）：`前往 Akira362680164/wardrobe-outfit-pwa Release vX.Y.Z，下载 release-manifest.json、SHA256SUMS.txt 与 wardora-muse-bundle-vX.Y.Z.zip 校验 SHA256，原位升级 Space、skills/wardora/ 与工具目录（42 工具），保全 outbox 和当前账号个人 Token，汇报前后端版本、工具数与只读验收结果。`（若某独立账号不装 Space、只用纯对话，则改下 `wardora-skill-vX.Y.Z.zip`。）
+   - 发给你的 Muse 和女朋友的 Muse（均有 Space 页面，各自保留自己的 Space ID、`outbox` 与独立 Token）：`前往 Akira362680164/wardrobe-outfit-pwa Release vX.Y.Z，下载 release-manifest.json、SHA256SUMS.txt 与 wardora-muse-bundle-vX.Y.Z.zip 校验 SHA256，原位升级 Space、skills/wardora/ 与工具目录（42 工具），保全 outbox 和当前账号个人 Token，汇报前后端版本、工具数与只读验收结果。`（若本次仅更新 Skill，即使已有 Space 也改下 `wardora-skill-vX.Y.Z.zip`，校验后仅替换 Skill；符合 manifest 最低后端版本即可，无需重新发布页面或更换授权。）
    - 发给 Dot：`去 Akira362680164/wardrobe-outfit-pwa 最新 Release（vX.Y.Z），下载 wardora-dot-bundle-vX.Y.Z.zip 校验 SHA256，保留原私有 Site ID、真实 .openai/hosting.json 和 Secrets 原位热更新，跑通 tests/worker.test.mjs，验收桌面及 390×844 深浅色并汇报版本与工具数。`
 
 > 若某个宿主环境无法直连 GitHub，直接从同一 Release 页面下载对应的 zip 上传，按同样校验与验收流程执行。

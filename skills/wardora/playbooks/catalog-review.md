@@ -18,7 +18,7 @@
 
 ## 三、何时标待核对（高置信直接入库）
 
-- **高置信直接入库**：`create_garment` 不加 `needsReview` / `reviewIssues`；禁止按入库时间批量标待核对。
+- **高置信直接入库**：`create_garment` 不加 `needsReview` / `reviewIssues`；禁止因 AI 还原图片、近似来源或入库时间批量标待核对。图片质量/同步问题单独记录，不伪造属性核对项。
 - **仅真实影响搭配的关键不确定项标 `pending`**：字段限 `category` / `subcategory` / `colors` / `seasons` / `styles` / `temperatureRange` / `material` / `name`（每字段最多 1 项）。
 - **不因此标待核对**：未知官方色号、SKU/货号、尺码、成衣实寸、价格、存放位置、不适用温区。
 - **旧版 `legacy` 标记**：历史 `needsReview: true` 但无结构化原因的记录只展示「旧版待核对标记，原始原因未记录」，严禁编造具体原因或批量清除。
@@ -33,7 +33,7 @@
   - **2–3 个真实可区分候选**，不为凑数编选项；
   - `value` 必须使用真实目录 ID / 正式中文色值（如 `jacket` / `softshell`），不用自然语言或自造 ID；
   - `reason` 须区分「尚未查到资料」「证据冲突」与「已确认特征」（例如软壳不能仅凭有无薄绒作为唯一判据）；
-  - `confidence` / `aiConfidence` 是 0–1 的主观估计（非测量概率），有真实依据才填，无可靠数值直接省略，严禁照抄文档示例数值；高置信也不得自动代替用户确认。
+  - `confidence` / `aiConfidence` 是 0–1 的主观估计（非测量概率），有真实依据才填，无可靠数值直接省略，严禁照抄文档示例数值；主观高置信不能代替本人确认；可由明确证据核实的客观字段按第五节更正。
 - `ownerNote`（≤ 500 字）：仅记录用户本人真实补充说明；省略保留、空串明确清空；写说明本身**保留 `pending`**，不修改属性也不解除待核对标记。
 
 ## 五、核对写入闭环（`updateGarment`）
@@ -41,9 +41,9 @@
 1. 查询待核对列表：`listGarments({ filter: { needsReview: true }, limit: 200, cursor? })` 分页至 `nextCursor === null`（确保前后 `syncVersion` 一致）。
 2. 逐件 `getGarment` 读取完整 `reviewIssues` 与最新 `revision`。
 3. 状态语义：
-   - `confirmed`：当前值正确（无需改对应字段）；颜色「未标注」禁止冒充 `confirmed`。
-   - `corrected`：同步在 `patch` 提交真实规范新值。
-   - `pending`：暂无法判断或仅有用户补充说明 `ownerNote`。
+   - `confirmed`：本人确认或本轮有确凿证据证明当前客观值正确（不得冒充本人确认）；颜色「未标注」禁止冒充 `confirmed`。
+   - `corrected`：本人决定或明确事实证据支持时，在 `patch` 提交真实规范新值；保留证据在真实字段/notes，主观选择仍待本人。
+   - `pending`：暂无法判断或仅有用户补充说明 `ownerNote`。旧版 legacy 原因未知，须逐件完整核实并取得本人决定，不批量清空。
    - `skipped`：**仅限可选字段** `subcategory` / `seasons` / `styles` / `temperatureRange` / `material`，表示明确接受未知并由服务端清空为 `null` / `[]`；核心字段 `category` / `colors` / `name` / `legacy` 不可 `skipped`。
 4. 完整提交：
    - 普通属性编辑省略 `needsReview` / `reviewIssues`，**不会自动清待核对**。

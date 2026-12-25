@@ -103,7 +103,7 @@
 - `structuredContent.data` 包含 resource/entityId/assetId/variant/mimeType/totalBytes/offset/length/sha256/chunkSha256/nextOffset/base64。sha256 是完整真实内容的 hash；chunkSha256 是本块 bytes 的 hash。服务器读完受限文件并验证完整哈希才返回该块。完成且整图只需一块时额外返回 MCP 原生 image content；分块数据绝不能当独立 JPEG/PNG 来解码展示。
 - 如 nextOffset 非 null，保持其余参数不变，传 `offset:nextOffset`、`expectedSha256:首块 sha256` 继续，直到 null。每块验证 base64 decode 后 bytes 长度/hash，按 offset 顺序拼接并校验总长度/完整 hash；如果 hash 变化或图片解绑，放弃之前的半份并重新获取。
 - 每次最大 1 MiB 解码块，完整图片安全支持16MiB 内文件，覆盖现有8MiB录入和15MiB存储上限。实际测试3.3MiB PNG跨4块组装；连同 JSON text/structuredContent/可选原生 image 后，整个新 MCP tool result 预算9MiB，低于10MiB上限。不是通过暴露公网带token URL来传图。
-- 缓存只保存当前私人 Space 授权范围的缩略图；以 assetId+variant+SHA256 去重。删衣物或解绑时清理失效投影；原图按任务需要通过连接器取回，不能扩散到公共存储。
+- 缓存仅保存当前私人 Space 授权范围的图片；按 owner/Space 内的 resource+entityId+assetId+variant 和 SHA256 验证、去重。删衣物或解绑时清理失效投影。列表优先缩略图；详情若消费 original 则由 Agent 按需分块取回并验证后发布，不能假定 Space action 可直接同步调用连接器。已验证缩略图仅可作为明确降级预览，不能冒充原图字节。原图不得扩散到公共存储。
 
 ## 5. Muse Space 异步缓存/Outbox
 
