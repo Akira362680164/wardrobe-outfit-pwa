@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """
-Deploy Wardora backend directly from an official GitHub Release tag (or 'latest').
+Deploy Wardora backend from an official GitHub Release tag (or 'latest'),
+or from a locally downloaded release directory via '--from-dir <local_dir>'.
 Verifies SHA256 checksums, backs up PostgreSQL with isolated restore test, runs
 a capped 3-request live QWeather Weather v1 probe BEFORE cutover, updates
 wardrobe-api + recommendation-worker with zero restarts of postgres/travel/ledger/caddy,
 validates dual-owner read-only checks + 11 integrity checks, and rolls back automatically
 on any failure.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -198,17 +200,41 @@ def live_weather_v1_probe(image):
     ], timeout=60))
 
 
+def parse_args():
+    parser = argparse.ArgumentParser(description="Deploy Wardora backend from an official GitHub Release.")
+    parser.add_argument("target", help="Release tag (e.g. v2.2.0) or 'latest' (direct download mode only).")
+    parser.add_argument("--from-dir", dest="from_dir", help="Local directory containing release-manifest.json, SHA256SUMS.txt, backend runtime tarball, and source-<tag>.tar.gz.")
+    args = parser.parse_args()
+    target = args.target.strip()
+    if not target:
+        parser.error("target must not be empty")
+    if args.from_dir and target == "latest":
+        parser.error("--from-dir requires an explicit release tag (e.g. v2.2.0), not 'latest'")
+    return target, args.from_dir
+
+
+def copy_local(src, dest):
+    if not os.path.isfile(src):
+        raise RuntimeError(f"missing_local_asset: {src}")
+    shutil.copyfile(src, dest)
+
+
 def main():
-    if len(sys.argv) != 2:
-        raise SystemExit("Usage: deploy-from-release.py <vX.Y.Z|latest>")
-    target = sys.argv[1].strip()
-    release_url = f"https://api.github.com/repos/{REPO}/releases/latest" if target == "latest" else f"https://api.github.com/repos/{REPO}/releases/tags/{target}"
-    rel = fetch_json(release_url)
-    tag = rel["tag_name"]
-    asset_map = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
-    for req_name in ["release-manifest.json", "SHA256SUMS.txt"]:
-        if req_name not in asset_map:
-            raise RuntimeError(f"missing_release_asset: {req_name}")
+    target, from_dir = parse_args()
+    if from_dir:
+        from_dir = os.path.abspath(from_dir)
+        if not os.path.isdir(from_dir):
+            raise RuntimeError(f"from_dir_not_found: {from_dir}")
+        tag = target
+        asset_map = None
+    else:
+        release_url = f"https://api.github.com/repos/{REPO}/releases/latest" if target == "latest" else f"https://api.github.com/repos/{REPO}/releases/tags/{target}"
+        rel = fetch_json(release_url)
+        tag = rel["tag_name"]
+        asset_map = {a["name"]: a["browser_download_url"] for a in rel.get("assets", [])}
+        for req_name in ["release-manifest.json", "SHA256SUMS.txt"]:
+            if req_name not in asset_map:
+                raise RuntimeError(f"missing_release_asset: {req_name}")
 
     ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
     stg = tempfile.mkdtemp(prefix=f"wardora-rel-{tag}-")
@@ -227,8 +253,12 @@ def main():
     try:
         manifest_path = os.path.join(stg, "release-manifest.json")
         sums_path = os.path.join(stg, "SHA256SUMS.txt")
-        download(asset_map["release-manifest.json"], manifest_path)
-        download(asset_map["SHA256SUMS.txt"], sums_path)
+        if from_dir:
+            copy_local(os.path.join(from_dir, "release-manifest.json"), manifest_path)
+            copy_local(os.path.join(from_dir, "SHA256SUMS.txt"), sums_path)
+        else:
+            download(asset_map["release-manifest.json"], manifest_path)
+            download(asset_map["SHA256SUMS.txt"], sums_path)
         sums = {}
         with open(sums_path, "r", encoding="utf-8") as f:
             for line in f:
@@ -245,12 +275,21 @@ def main():
         backend_meta = manifest["assets"]["backendRuntime"]
         backend_name = backend_meta["filename"]
         backend_path = os.path.join(stg, backend_name)
-        download(asset_map[backend_name], backend_path)
+        if from_dir:
+            copy_local(os.path.join(from_dir, backend_name), backend_path)
+        else:
+            if backend_name not in asset_map:
+                raise RuntimeError(f"missing_release_asset: {backend_name}")
+            download(asset_map[backend_name], backend_path)
         actual_sha = sha256_file(backend_path)
         if actual_sha != backend_meta["sha256"] or actual_sha != sums.get(backend_name):
             raise RuntimeError("backend_runtime_sha256_mismatch")
 
-        print(json.dumps({"verifiedRelease": tag, "commit": manifest["gitCommit"], "toolCount": manifest["toolCount"]}), flush=True)
+        src_tar = os.path.join(stg, "source.tar.gz")
+        if from_dir:
+            copy_local(os.path.join(from_dir, f"source-{tag}.tar.gz"), src_tar)
+
+        print(json.dumps({"verifiedRelease": tag, "commit": manifest["gitCommit"], "toolCount": manifest["toolCount"], "source": "local_dir" if from_dir else "github_release"}), flush=True)
 
         backup_and_verify(bk_dir, ts)
         baseline = snapshot()
@@ -270,8 +309,8 @@ def main():
         if os.path.exists(rel_dir):
             shutil.rmtree(rel_dir)
         os.makedirs(rel_dir, exist_ok=True)
-        src_tar = os.path.join(stg, "source.tar.gz")
-        download(f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz", src_tar)
+        if not from_dir:
+            download(f"https://github.com/{REPO}/archive/refs/tags/{tag}.tar.gz", src_tar)
         check(["tar", "-xzf", src_tar, "--strip-components=1", "-C", rel_dir])
 
         new_image = f"wardrobe-api:{tag}-runtime"

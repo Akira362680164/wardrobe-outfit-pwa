@@ -36,6 +36,12 @@
    ```bash
    sudo python3 /opt/wardrobe-cloud/deploy-from-release.py vX.Y.Z
    ```
+   若云主机直连 GitHub Release CDN 超时，改走本机中转模式（同样执行完整 `SHA256SUMS.txt`、`release-manifest.json` 与 `composeSha256` 校验）：
+   ```bash
+   RELAY=/tmp/wardora-relay-vX.Y.Z && mkdir -p "$RELAY" && gh release download vX.Y.Z --repo Akira362680164/wardrobe-outfit-pwa -p release-manifest.json -p SHA256SUMS.txt -p wardora-backend-runtime-vX.Y.Z.tar.gz -D "$RELAY" && curl -sSL "https://github.com/Akira362680164/wardrobe-outfit-pwa/archive/refs/tags/vX.Y.Z.tar.gz" -o "$RELAY/source-vX.Y.Z.tar.gz"
+   scp -r "$RELAY" wardrobe-cloud:/tmp/
+   ssh wardrobe-cloud "sudo python3 /opt/wardrobe-cloud/deploy-from-release.py vX.Y.Z --from-dir /tmp/wardora-relay-vX.Y.Z && sudo rm -rf /tmp/wardora-relay-vX.Y.Z"
+   ```
    脚本会自动：校验 `SHA256SUMS.txt` 与 `release-manifest.json` → `pg_dump` 备份与隔离恢复实测 → 构建镜像并执行 3 次受控真实和风 Weather v1 探测 → 无停机滚动替换 `wardrobe-api` 与 `recommendation-worker` → 验证公网与双真实 owner 只读及 11 项完整性（任一步失败自动回滚）。
 2. **Muse（本人及女朋友账号）/ Dot 一句话对齐**：
    - 发给你的 Muse：`去 Akira362680164/wardrobe-outfit-pwa 最新 Release（vX.Y.Z），按 release-manifest.json 校验 SHA256 并原位升级 Space、skills/wardora/ 与工具目录，保全 outbox 和个人 Token，汇报版本、工具数与只读验收结果。`
