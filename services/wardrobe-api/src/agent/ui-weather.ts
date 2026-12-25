@@ -41,7 +41,7 @@ type Overview = Pick<WeatherOverviewService,"getResolvedWithForecast"|"getDailyF
 export interface AgentWeatherServiceLike {
   today(userId:string,date:string,includeWeatherDetail?:boolean):Promise<Record<string,unknown>>;
   search(userId:string,query:string):Promise<unknown>;
-  listOverrides?(userId:string,input:WeatherOverrideListQuery):Promise<unknown>;
+  listOverrides(userId:string,input:WeatherOverrideListQuery):Promise<unknown>;
   set(grant:PersonalAgentGrant,input:WeatherMutation):Promise<unknown>;
 }
 

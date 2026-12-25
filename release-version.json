@@ -1,7 +1,7 @@
 {
-  "releaseVersion": "v2.2.0",
-  "minBackendVersion": "v2.2.0",
+  "releaseVersion": "v2.2.1",
+  "minBackendVersion": "v2.2.1",
   "minClientVersion": "v2.2.0",
-  "skillVersion": "v2.2.0",
+  "skillVersion": "v2.2.1",
   "repo": "Akira362680164/wardrobe-outfit-pwa"
 }

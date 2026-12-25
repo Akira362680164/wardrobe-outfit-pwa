@@ -186,6 +186,7 @@ export function registerPersonalAgentRoutes(
   const weather:AgentWeatherServiceLike={
     today:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).today(...args),
     search:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).search(...args),
+    listOverrides:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).listOverrides(...args),
     set:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).set(...args),
   };
   registerUiRoutes(app, grants, assets, weather);

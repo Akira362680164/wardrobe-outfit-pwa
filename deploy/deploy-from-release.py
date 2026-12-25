@@ -367,37 +367,63 @@ def main():
             raise RuntimeError(f"public_check_failed: {pub}")
 
         owner_script = r"""
+        import Fastify from 'fastify';
         import {getPostgresPool,closeDatabase} from './dist/db/client.js';
         import {PersonalAgentGrantService} from './dist/agent/grants.js';
-        import {executeUiAction} from './dist/agent/ui-service.js';
-        import {AgentWeatherService} from './dist/agent/ui-weather.js';
-        const pool=getPostgresPool(),grants=new PersonalAgentGrantService(undefined,{approvedOwnersOnly:true}),weather=new AgentWeatherService();
+        import {registerPersonalAgentRoutes} from './dist/agent/routes.js';
+        import {WorkspaceQueryService} from './dist/workspace/query-service.js';
+        import {WorkspaceCommandService} from './dist/workspace/command-service.js';
+        import {AssetService} from './dist/assets/service.js';
+        import {UnavailableStorageProvider} from './dist/storage/provider.js';
+        const pool=getPostgresPool(),grants=new PersonalAgentGrantService(undefined,{approvedOwnersOnly:true});
         const rows=(await pool.query("select g.id,g.user_id,g.client,g.label,g.scopes from users u join personal_agent_grants g on g.user_id=u.id where u.agent_owner_key=any($1::text[]) and g.revoked_at is null and u.disabled_at is null order by u.agent_owner_key",[['fangzheng','cynthia']])).rows;
+        const tokenMap=new Map();
+        const proxyGrants=Object.create(grants);
+        proxyGrants.authenticate=async(auth)=>tokenMap.get(auth??'')??null;
+        const app=Fastify({logger:false});
+        registerPersonalAgentRoutes(app,proxyGrants,null,new WorkspaceQueryService(),new WorkspaceCommandService(),new AssetService(new UnavailableStorageProvider()),{manageBySession:false});
+        await app.ready();
         const checks=[];
-        for (const r of rows) {
-          const g={id:r.id,userId:r.user_id,client:r.client,label:r.label,scopes:r.scopes};
-          const c=await executeUiAction(grants,g,'dot','getConnectionStatus',{},weather);
-          const t=await executeUiAction(grants,g,'dot','getToday',{},weather);
-          const ov=await executeUiAction(grants,g,'dot','listWeatherOverrides',{startDate:'2026-12-01',endDate:'2027-01-31',limit:50,includeCleared:false},weather);
-          const lg=await executeUiAction(grants,g,'dot','listGarments',{limit:1},weather);
-          const expected=Number((await pool.query('select count(*) from garments where user_id=$1 and deleted_at is null',[r.user_id])).rows[0].count);
-          checks.push({
-            connected: c.status===200 && c.body.data?.connected===true,
-            releaseVersion: c.body.data?.releaseVersion,
-            toolCount: c.body.data?.toolCount,
-            fullToolCount: c.body.data?.fullToolCount,
-            no1970: !JSON.stringify(t.body.data).includes('1970-01-01'),
-            timestampSource: t.body.data?.weatherStatus?.timestampSource,
-            ovOk: ov.status===200 && Array.isArray(ov.body.data?.items),
-            ownerRead: lg.status===200 && lg.body.data?.total===expected,
-          });
+        try {
+          for (let i=0;i<rows.length;i++) {
+            const r=rows[i];
+            const auth='Bearer check-'+i;
+            tokenMap.set(auth,{id:r.id,userId:r.user_id,client:r.client,label:r.label,scopes:r.scopes});
+            const callMcp=async(name,args={})=>{
+              const res=await app.inject({method:'POST',url:'/wardrobe/mcp',headers:{authorization:auth,'x-wardrobe-ui-mode':'muse'},payload:{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}}});
+              const body=res.json();
+              return {status:res.statusCode,isError:body?.result?.isError!==false,data:body?.result?.structuredContent?.data};
+            };
+            const c=await callMcp('getConnectionStatus',{});
+            const t=await callMcp('getToday',{});
+            const ovArgs={startDate:'2026-12-01',endDate:'2027-01-31',limit:50,includeCleared:false};
+            const ov=await callMcp('listWeatherOverrides',ovArgs);
+            const ovHttpRes=await app.inject({method:'POST',url:'/api/agent/ui/actions',headers:{authorization:auth,'x-wardrobe-ui-mode':'dot'},payload:{action:'listWeatherOverrides',args:ovArgs}});
+            const ovHttp=ovHttpRes.json();
+            const lg=await callMcp('listGarments',{limit:1});
+            const expected=Number((await pool.query('select count(*) from garments where user_id=$1 and deleted_at is null',[r.user_id])).rows[0].count);
+            checks.push({
+              connected: c.status===200 && !c.isError && c.data?.connected===true,
+              releaseVersion: c.data?.releaseVersion,
+              toolCount: c.data?.toolCount,
+              fullToolCount: c.data?.fullToolCount,
+              no1970: t.status===200 && !t.isError && !JSON.stringify(t.data).includes('1970-01-01'),
+              timestampSource: t.data?.weatherStatus?.timestampSource,
+              ovOk: ov.status===200 && !ov.isError && Array.isArray(ov.data?.items),
+              ovHttpOk: ovHttpRes.statusCode===200 && Array.isArray(ovHttp?.data?.items) && Array.isArray(ov.data?.items) && ovHttp.data.items.length===ov.data.items.length,
+              ovCount: Array.isArray(ov.data?.items)?ov.data.items.length:-1,
+              ownerRead: lg.status===200 && !lg.isError && lg.data?.total===expected,
+            });
+          }
+        } finally {
+          await app.close();
+          await closeDatabase();
         }
         console.log(JSON.stringify({ownerCount: rows.length, checks}));
-        await closeDatabase();
         """
         owner_res = json.loads(node(owner_script))
         print(json.dumps({"ownerChecks": owner_res}), flush=True)
-        if owner_res["ownerCount"] != 2 or not all(c["connected"] and c["releaseVersion"] == tag and c["fullToolCount"] == manifest["toolCount"] and c["no1970"] and c["ovOk"] and c["ownerRead"] for c in owner_res["checks"]):
+        if owner_res["ownerCount"] != 2 or not all(c["connected"] and c["releaseVersion"] == tag and c["fullToolCount"] == manifest["toolCount"] and c["no1970"] and c["ovOk"] and c["ovHttpOk"] and c["ownerRead"] for c in owner_res["checks"]):
             raise RuntimeError(f"owner_check_failed: {owner_res}")
 
         worker_touched = True

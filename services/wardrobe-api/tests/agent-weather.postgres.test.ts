@@ -345,6 +345,69 @@ describe("real token-only HTTP and MCP owner-scoped weather",()=>{
   }
  });
 
+ it("serves listWeatherOverrides end-to-end through /wardrobe/mcp and /api/agent/ui/actions with isolation, read-only access, and zero provider calls", async () => {
+  const beforeCalls = providerCalls;
+  const beforeAqiCalls = aqiCalls;
+  const seedDates = [
+   { date: "2027-02-05", locationId: "101210101" },
+   { date: "2027-02-10", locationId: "101210401" },
+   { date: "2027-02-15", locationId: "101020100" },
+  ];
+  for (const s of seedDates) {
+   const setRes = await native(ownerA, "setWeatherLocation", { kind: "date_override", date: s.date, locationId: s.locationId, expectedRevision: 0, clientMutationId: randomUUID() });
+   expect(setRes.statusCode).toBe(200);
+   expect(setRes.json().result.isError).toBe(false);
+  }
+  const clearRes = await native(ownerA, "setWeatherLocation", { kind: "date_override", date: "2027-02-15", locationId: null, expectedRevision: 1, clientMutationId: randomUUID() });
+  expect(clearRes.statusCode).toBe(200);
+  expect(clearRes.json().result.isError).toBe(false);
+  const callsAfterSeed = providerCalls;
+  const aqiAfterSeed = aqiCalls;
+
+  const mcpPage1Res = await native(ownerA, "listWeatherOverrides", { startDate: "2027-02-01", endDate: "2027-02-28", limit: 1 });
+  expect(mcpPage1Res.statusCode).toBe(200);
+  const mcpPage1 = mcpPage1Res.json().result;
+  expect(mcpPage1.isError).toBe(false);
+  expect(mcpPage1.structuredContent.data.items).toHaveLength(1);
+  expect(mcpPage1.structuredContent.data.items[0]).toMatchObject({ date: "2027-02-05", revision: 1, location: { locationId: "101210101", displayName: "杭州", timezone: "Asia/Shanghai" } });
+  expect(mcpPage1.structuredContent.data.items[0].location).not.toHaveProperty("centroidLatitude");
+  expect(mcpPage1.structuredContent.data.items[0].location).not.toHaveProperty("centroidLongitude");
+  expect(mcpPage1.structuredContent.data.nextCursor).toBe("2027-02-05");
+
+  const httpPage2Res = await call(ownerA, "listWeatherOverrides", { startDate: "2027-02-01", endDate: "2027-02-28", cursor: mcpPage1.structuredContent.data.nextCursor, limit: 10, includeCleared: true });
+  expect(httpPage2Res.statusCode).toBe(200);
+  expect(httpPage2Res.json().data.items.map((x: any) => x.date)).toEqual(["2027-02-10", "2027-02-15"]);
+  expect(httpPage2Res.json().data.items[1]).toMatchObject({ date: "2027-02-15", revision: 2, location: null });
+  expect(httpPage2Res.json().data.nextCursor).toBeNull();
+
+  const otherMcp = await native(ownerB, "listWeatherOverrides", { startDate: "2027-02-01", endDate: "2027-02-28", limit: 50, includeCleared: true });
+  expect(otherMcp.statusCode).toBe(200);
+  expect(otherMcp.json().result.isError).toBe(false);
+  expect(otherMcp.json().result.structuredContent.data.items).toEqual([]);
+
+  const readOnlyMcp = await native(readOnly, "listWeatherOverrides", { startDate: "2027-02-01", endDate: "2027-02-28", limit: 50 });
+  expect(readOnlyMcp.statusCode).toBe(200);
+  expect(readOnlyMcp.json().result.isError).toBe(false);
+  expect(readOnlyMcp.json().result.structuredContent.data.items).toEqual([]);
+
+  const readOnlyHttp = await call(readOnly, "listWeatherOverrides", { startDate: "2027-02-01", endDate: "2027-02-28", limit: 50 });
+  expect(readOnlyHttp.statusCode).toBe(200);
+  expect(readOnlyHttp.json().data.items).toEqual([]);
+
+  const invalidMcp = await native(ownerA, "listWeatherOverrides", { startDate: "2027-01-01", endDate: "2028-02-01" });
+  expect(invalidMcp.json().result.isError).toBe(true);
+  expect(invalidMcp.json().result.structuredContent.error.code).toBe("validation");
+
+  const invalidHttp = await call(ownerA, "listWeatherOverrides", { startDate: "2027-01-01", endDate: "2028-02-01" });
+  expect(invalidHttp.statusCode).toBe(400);
+  expect(invalidHttp.json().error.code).toBe("validation");
+
+  expect(providerCalls).toBe(callsAfterSeed);
+  expect(aqiCalls).toBe(aqiAfterSeed);
+  expect(beforeCalls).toBeLessThanOrEqual(callsAfterSeed);
+  expect(beforeAqiCalls).toBeLessThanOrEqual(aqiAfterSeed);
+ });
+
  it("serves all-v1 current/daily/hourly through PostgreSQL cache, refreshes legacy v7 rows single-flight, and never leaks 1970 sentinel", async () => {
   const v1Calls = { current: 0, daily: 0, hourly: 0 };
   const v1Provider: QWeatherProviderLike = {

@@ -61,7 +61,8 @@ test('catalog discovery matches exported schemas and fails closed without secret
   const verRes = await worker.fetch(make('/api/worker-version', { method: 'GET', identity: null, origin: null }), env);
   assert.equal(verRes.status, 200);
   const ver = await verRes.json();
-  assert.equal(ver.releaseVersion, 'v2.2.0');
+  const expectedVersion = JSON.parse(await readFile('../../release-version.json', 'utf8')).releaseVersion;
+  assert.equal(ver.releaseVersion, expectedVersion);
   assert.equal(ver.toolCount, 42);
 });
 
