@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  COLOR_CATALOG,
+  COLOR_CATALOG, COLOR_HUE_GROUPS,
   COLOR_SWATCHES,
   GARMENT_CATEGORY_CATALOG,
   GARMENT_STATUS_LABELS,
@@ -19,15 +19,17 @@ import {
   getSubcategoryLabel,
   validateAttributeDraft,
   type AttributeDraft,
-  type ClosetLocation,
   type Garment,
   type GarmentFilter,
   type GarmentStatus,
 } from '../contract';
 import { dataSource, invalidateAllWardrobeQueries } from '../data';
-import { copyText, formatShortDate, makeMutationId } from '../utils/helpers';
+import { copyText, formatShortDate, makeMutationId, todayIsoDate } from '../utils/helpers';
 import { buildPairWithItemPrompt, COMMON_PROMPTS } from '../utils/prompts';
+import { pendingIssues, reviewQuestion, LEGACY_REASON } from '../utils/garmentReview';
+import {closetCounts,readClosetPages,seasonForDate} from '../utils/closetCounts';
 import { AttributeEditor } from './AttributeEditor';
+import { GarmentMeasurementsCard } from './GarmentMeasurementsCard';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -49,6 +51,7 @@ import {
   OverlaySheet,
   SkeletonGrid,
   SmartImage,
+  ImageSourceNote,
   TempRangeBar,
 } from './UiPrimitives';
 
@@ -60,7 +63,7 @@ function statusBadgeClass(status: GarmentStatus): string {
 
 export function GarmentDetailSheet({
   garmentId,
-  locations,
+  onReview,
   onClose,
   onToast,
   onClearToasts,
@@ -68,7 +71,7 @@ export function GarmentDetailSheet({
   onDisconnected,
 }: {
   garmentId: string | null;
-  locations: ClosetLocation[];
+  onReview: (id:string) => void;
   onClose: () => void;
   onToast: (text: string, kind?: 'info' | 'success' | 'warn' | 'error') => void;
   onClearToasts?: () => void;
@@ -268,7 +271,6 @@ export function GarmentDetailSheet({
     }
   };
 
-  const locName = garment ? locations.find((l) => l.id === garment.locationId)?.name ?? '未设置' : '';
   const activeImg = garment?.images[imgIndex];
 
   return (
@@ -343,7 +345,6 @@ export function GarmentDetailSheet({
             draft={draft}
             onChange={setDraft}
             includeGarmentOnly
-            locations={locations}
             errorText={formError}
             disabled={pendingAction !== null}
           />
@@ -403,6 +404,8 @@ export function GarmentDetailSheet({
                 </>
               ) : null}
 
+              <ImageSourceNote image={activeImg} />
+
               {activeImg ? (
                 <div className="row" style={{ justifyContent: 'center' }}>
                   {!activeImg.isPrimary ? (
@@ -435,7 +438,7 @@ export function GarmentDetailSheet({
             <div className="stack">
             {garment.needsReview ? (
               <div className="info-banner warn">
-                <span>AI 刚入库，核对分类和颜色无误后可点右上角编辑确认保存。</span>
+                <span>{pendingIssues(garment).map(i=>reviewQuestion(i,garment)).join("；")||LEGACY_REASON}</span><button className="tap-link" onClick={()=>onReview(garment.id)}>进入待核对</button>
               </div>
             ) : null}
 
@@ -458,6 +461,7 @@ export function GarmentDetailSheet({
                     <ColorBadges colors={garment.colors} showMode />
                   </span>
                 </div>
+                {garment.productColorName || garment.productColorCode ? <div className="detail-kv"><span className="detail-kv-k">商品官方颜色</span><span className="detail-kv-v">{[garment.productColorName, garment.productColorCode].filter(Boolean).join(" · ")}</span></div> : null}
                 <div className="detail-kv">
                   <span className="detail-kv-k">季节</span>
                   <span className="detail-kv-v">
@@ -471,14 +475,10 @@ export function GarmentDetailSheet({
                   </span>
                 </div>
                 <div className="detail-kv">
-                  <span className="detail-kv-k">适穿温度</span>
+                  <span className="detail-kv-k">适穿温度（参考）</span>
                   <div className="detail-kv-v">
                     <TempRangeBar range={garment.temperatureRange} />
                   </div>
-                </div>
-                <div className="detail-kv">
-                  <span className="detail-kv-k">位置</span>
-                  <span className="detail-kv-v">{locName}</span>
                 </div>
                 {garment.material ? (
                   <div className="detail-kv">
@@ -502,6 +502,8 @@ export function GarmentDetailSheet({
                 </div>
               ) : null}
             </section>
+
+            <GarmentMeasurementsCard value={garment.measurements} />
 
             <section className="card-compact stack-sm">
               <div className="row-between">
@@ -599,15 +601,17 @@ export function GarmentDetailSheet({
 
 export function WardrobeView({
   onOpenGarment,
+  onReview,
   onToast,
   onDisconnected,
 }: {
   onOpenGarment: (id: string) => void;
+  onReview: (id:string,nextIds:string[])=>void;
   onToast: (text: string, kind?: 'info' | 'success' | 'warn' | 'error') => void;
   onDisconnected: () => void;
 }) {
   const [queryText, setQueryText] = useState('');
-  const [filter, setFilter] = useState<GarmentFilter>({});
+  const [filter, setFilter] = useState<Omit<GarmentFilter, 'locationId'>>({});
   const [filterOpen, setFilterOpen] = useState(false);
 
   const effectiveFilter = useMemo<GarmentFilter>(
@@ -621,35 +625,28 @@ export function WardrobeView({
   const activeFilterCount = useMemo(() => {
     let n = 0;
     if (filter.category) n += 1;
-    if (filter.color) n += 1;
+    if (filter.colorFamily || filter.color) n += 1;
+    if(filter.subcategory) n += 1;
     if (filter.season) n += 1;
     if (filter.status) n += 1;
-    if (filter.locationId) n += 1;
     return n;
   }, [filter]);
 
-  const listQuery = useQuery({
-    queryKey: ['garments', effectiveFilter],
-    queryFn: async () => {
-      try {
-        return await dataSource.listGarments({ filter: effectiveFilter, limit: 200 });
-      } catch (err) {
-        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
-        throw err;
-      }
-    },
-  });
-
-  const locationsQuery = useQuery({
-    queryKey: ['locations'],
-    queryFn: () => dataSource.listLocations(),
-  });
-
-  const recentReview = useMemo(
-    () => (listQuery.data?.items ?? []).filter((g) => g.needsReview),
-    [listQuery.data],
-  );
-
+  const season=seasonForDate(todayIsoDate());
+  const filtered=activeFilterCount>0||!!queryText.trim();
+  const reviewRef=useRef<HTMLElement|null>(null);
+  const scrollPending=useRef(false);
+  const fetchCloset=async(filter:GarmentFilter={})=>{
+    try{return await readClosetPages(dataSource,filter);}
+    catch(err){if(err instanceof ActionError&&err.code==='not_connected')onDisconnected();throw err;}
+  };
+  const allQuery=useQuery({queryKey:['garments','header-full'],queryFn:()=>fetchCloset()});
+  const filteredQuery=useQuery({queryKey:['garments','filtered-full',effectiveFilter],enabled:filtered,queryFn:()=>fetchCloset(effectiveFilter)});
+  const activeQuery=filtered?filteredQuery:allQuery;
+  const listQuery={...activeQuery,data:activeQuery.data?{items:activeQuery.data.items.filter(g=>filter.status==='archived'||g.status!=='archived'),total:activeQuery.data.items.filter(g=>filter.status==='archived'||g.status!=='archived').length}:undefined};
+  const counts=allQuery.data?closetCounts(allQuery.data.items,season):undefined;
+  const recentReview=allQuery.data?.items.filter(g=>g.needsReview&&g.status!=='archived')??[];
+  useEffect(()=>{if(scrollPending.current&&!filtered&&reviewRef.current){scrollPending.current=false;reviewRef.current.scrollIntoView({behavior:'smooth',block:'start'});}},[filtered,recentReview.length]);
   const clearFilters = () => {
     setFilter({});
     setQueryText('');
@@ -694,48 +691,38 @@ export function WardrobeView({
         </button>
       </div>
 
-      {listQuery.data ? (
-        <div className="stats-bar tabular">
-          <span>
-            共 {listQuery.data.stats.total} 件 · 清洗中 {listQuery.data.stats.laundry}
-            {activeFilterCount > 0 || queryText.trim()
-              ? ` · 当前匹配 ${listQuery.data.total} 件`
-              : ''}
-          </span>
-          {activeFilterCount > 0 ? (
-            <button
-              type="button"
-              className="tap-link"
-              onClick={clearFilters}
-            >
-              清空筛选
-            </button>
-          ) : null}
+      {counts ? (
+        <div className="stats-bar closet-counts tabular" aria-label="衣橱统计">
+          <button className="tap-link" onClick={clearFilters}>全部 {counts.all} 件</button><span aria-hidden="true">·</span>
+          <button className="tap-link" onClick={()=>{setFilter({season,status:'active'});setQueryText('');}}>本季适穿 {counts.seasonal} 件</button><span aria-hidden="true">·</span>
+          <button className="tap-link" onClick={()=>{scrollPending.current=true;clearFilters();if(reviewRef.current){scrollPending.current=false;reviewRef.current.scrollIntoView({behavior:'smooth',block:'start'});}else if(!counts.pending){scrollPending.current=false;onToast('暂无待核对单品','info');}}}>待核对 {counts.pending} 件</button>
         </div>
-      ) : null}
+      ) : allQuery.isError ? (filtered?<div className="muted-note">衣橱统计读取失败 <button type="button" className="tap-link" onClick={()=>void allQuery.refetch()}>重试</button></div>:null) : <div className="muted-note">正在读取衣橱统计…</div>}
+      {filtered && listQuery.data && <div className="stats-bar tabular"><span>找到 {listQuery.data.total} 件</span><button className="tap-link" onClick={clearFilters}>清空筛选</button></div>}
 
       {recentReview.length > 0 && activeFilterCount === 0 && !queryText.trim() ? (
-        <section aria-label="最近入库待确认">
+        <section aria-label="待核对" ref={reviewRef}>
           <div className="section-head" style={{ marginBottom: 8 }}>
-            <h2 className="section-title">最近入库</h2>
+            <h2 className="section-title">待核对</h2>
             <span className="badge badge-ai tabular">{recentReview.length} 件待核对</span>
           </div>
           <div className="review-strip">
-            {recentReview.map((g) => (
+            {recentReview.map((g, index) => (
               <button
                 key={g.id}
                 type="button"
                 className="review-card"
-                onClick={() => onOpenGarment(g.id)}
+                onClick={() => onReview(g.id,[...recentReview.slice(index+1),...recentReview.slice(0,index)].map(x=>x.id))}
               >
                 <SmartImage
                   image={g.images[0]}
                   alt={g.name}
-                  onRefreshSignature={() => listQuery.refetch()}
+                  onRefreshSignature={() => allQuery.refetch()}
                 >
-                  <span className="media-corner-badge ai">待确认</span>
+                  <span className="media-corner-badge ai">待核对</span>
                 </SmartImage>
                 <span className="review-card-name">{g.name}</span>
+                <span className="review-card-reason">{pendingIssues(g).length?reviewQuestion(pendingIssues(g)[0],g)+(pendingIssues(g).length>1?" · 另有 "+(pendingIssues(g).length-1)+" 项":""):LEGACY_REASON}</span>
               </button>
             ))}
           </div>
@@ -787,7 +774,7 @@ export function WardrobeView({
                     {getGarmentStatusLabel(g.status)}
                   </span>
                 ) : g.needsReview ? (
-                  <span className="media-corner-badge ai">待确认</span>
+                  <span className="media-corner-badge ai">待核对</span>
                 ) : null}
               </SmartImage>
               <div className="item-card-body">
@@ -840,7 +827,7 @@ export function WardrobeView({
                   onClick={() =>
                     setFilter((prev) => ({
                       ...prev,
-                      category: prev.category === cat.id ? undefined : cat.id,
+                      category: prev.category === cat.id ? undefined : cat.id, subcategory: undefined,
                     }))
                   }
                 >
@@ -850,6 +837,7 @@ export function WardrobeView({
             </div>
           </div>
 
+          {filter.category ? <div className="form-field"><span className="form-label">细分类</span><div className="chip-row">{GARMENT_CATEGORY_CATALOG.find(c => c.id===filter.category)?.subcategories.map(sub => <button key={sub.id} type="button" className={`chip ${filter.subcategory===sub.id?"selected":""}`} onClick={()=>setFilter(prev=>({...prev,subcategory:prev.subcategory===sub.id?undefined:sub.id}))}>{sub.label}</button>)}</div></div> : null}
           <div className="form-field">
             <span className="form-label">状态</span>
             <div className="chip-row">
@@ -893,30 +881,10 @@ export function WardrobeView({
           </div>
 
           <div className="form-field">
-            <span className="form-label">位置</span>
-            <div className="chip-row">
-              {(locationsQuery.data?.items ?? []).map((loc) => (
-                <button
-                  key={loc.id}
-                  type="button"
-                  className={`chip ${filter.locationId === loc.id ? 'selected' : ''}`}
-                  onClick={() =>
-                    setFilter((prev) => ({
-                      ...prev,
-                      locationId: prev.locationId === loc.id ? undefined : loc.id,
-                    }))
-                  }
-                >
-                  {loc.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="form-field">
             <span className="form-label">颜色</span>
+            <div className="chip-row">{COLOR_HUE_GROUPS.map(g=><button key={g.id} type="button" className={`chip ${filter.colorFamily===g.id?"selected":""}`} onClick={()=>setFilter(prev=>({...prev,colorFamily:prev.colorFamily===g.id?undefined:g.id,color:undefined}))}>{g.label}</button>)}</div>
             <div className="swatch-grid">
-              {COLOR_CATALOG.map((c) => (
+              {COLOR_CATALOG.filter(c=>COLOR_HUE_GROUPS.some(g=>g.id===filter.colorFamily&&(g.colors as readonly string[]).includes(c.value))).map((c) => (
                 <button
                   key={c.value}
                   type="button"
@@ -932,7 +900,7 @@ export function WardrobeView({
                     className="swatch-dot"
                     style={{
                       background: COLOR_SWATCHES[c.value]?.bg ?? '#ccc',
-                      borderColor: COLOR_SWATCHES[c.value]?.border ?? 'rgba(29,34,40,0.18)',
+                      borderColor: COLOR_SWATCHES[c.value]?.border ?? 'var(--color-label-edge)',
                     }}
                   />
                   <span>{c.value}</span>

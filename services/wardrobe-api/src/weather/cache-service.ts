@@ -72,8 +72,8 @@ export class WeatherCacheService {
         return result(validated, "fresh") as WeatherCacheResult<T>;
       } catch (error) {
         const providerError = error instanceof QWeatherProviderError ? error : new QWeatherProviderError("upstream_unavailable");
-        if (["rate_limited", "timeout", "upstream_unavailable"].includes(providerError.code)) {
-          const seconds = Math.min(300, Math.max(30, providerError.retryAfterSeconds ?? 60));
+        if (["rate_limited", "timeout", "upstream_unavailable"].includes(providerError.code) || (key.endpoint === "hourly" && ["auth_failed","invalid_response","unconfigured","disabled"].includes(providerError.code))) {
+          const seconds = Math.min(300, Math.max(30, providerError.retryAfterSeconds ?? (key.endpoint === "hourly" ? 300 : 60)));
           await this.repository.writeNegative(key, { code: providerError.code, retryAt: new Date(lockedNow.getTime() + seconds * 1000) });
         }
         if (isStale(cached, lockedNow)) return result(cached!, "stale") as WeatherCacheResult<T>;

@@ -127,25 +127,34 @@ export function buildGarmentSvgUrl(
   const vals = getPrimaryColorValues(colors);
   const primary = resolveHex(vals[0] ?? '灰');
   const accent = resolveHex(vals[1] ?? vals[0] ?? '米白');
-  const bg = pickBg(primary);
   const stroke = pickStroke(primary);
-  const badge = angleLabel
-    ? `<rect x="208" y="352" width="72" height="28" rx="14" fill="rgba(29,34,40,0.08)"/>
-       <text x="244" y="370" text-anchor="middle" font-family="sans-serif" font-size="13" fill="rgba(29,34,40,0.68)">${escapeXml(angleLabel)}</text>`
-    : '';
-  const dots = vals
-    .slice(0, 3)
-    .map(
-      (c, i) =>
-        `<circle cx="${26 + i * 18}" cy="366" r="6" fill="${resolveHex(c)}" stroke="rgba(29,34,40,0.18)" stroke-width="1"/>`,
-    )
-    .join('');
+  let bounds = { x: 28, y: 56, w: 244, h: 286 };
+  if (category === 'shoes') {
+    bounds = { x: 38, y: 168, w: 224, h: 120 };
+  } else if (category === 'pants' || category === 'skirts') {
+    bounds = { x: 64, y: 60, w: 172, h: 282 };
+  } else if (category === 'one_piece') {
+    bounds = { x: 60, y: 60, w: 180, h: 280 };
+  } else if (category === 'bags') {
+    bounds = { x: 54, y: 92, w: 192, h: 232 };
+  } else if (category === 'hats') {
+    bounds = { x: 30, y: 160, w: 240, h: 100 };
+  } else if (category === 'jewelry' || category === 'accessories') {
+    bounds = { x: 54, y: 98, w: 192, h: 198 };
+  }
 
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 400" width="300" height="400">
-    <rect width="300" height="400" fill="${bg}"/>
-    <circle cx="150" cy="196" r="118" fill="rgba(255,255,252,0.55)"/>
+  let badge = '';
+  if (angleLabel) {
+    const badgeW = Math.min(72, Math.max(52, bounds.w * 0.34));
+    const badgeH = 24;
+    const bx = bounds.x + bounds.w - badgeW - 6;
+    const by = bounds.y + bounds.h - badgeH - 4;
+    badge = `<rect x="${bx}" y="${by}" width="${badgeW}" height="${badgeH}" rx="12" fill="rgba(255,255,252,0.82)"/>
+      <text x="${bx + badgeW / 2}" y="${by + 16}" text-anchor="middle" font-family="sans-serif" font-size="12" fill="rgba(29,34,40,0.72)">${escapeXml(angleLabel)}</text>`;
+  }
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${bounds.x} ${bounds.y} ${bounds.w} ${bounds.h}" width="${bounds.w}" height="${bounds.h}">
     ${garmentShape(category, subcategory, primary, accent, stroke)}
-    ${dots}
     ${badge}
   </svg>`;
   return encodeSvg(svg);

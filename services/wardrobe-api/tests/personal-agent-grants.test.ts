@@ -89,7 +89,11 @@ describe("personal Muse grants", () => {
   it("uses a restricted MCP tool list and saves optional image in the authenticated user scope", async () => {
     const h = harness();
     const list = await h.app.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer a" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
-    expect(list.json().result.tools.map((x: any) => x.name)).toEqual(["list_garments", "get_garment", "create_garment"]);
+    const tools=list.json().result.tools;
+    expect(tools.slice(0,3).map((x:any)=>x.name)).toEqual(["list_garments","get_garment","create_garment"]);
+    expect(tools).toHaveLength(39); // previous 34 + five workflow actions
+    expect(tools.find((x:any)=>x.name==="getSyncVersion").annotations.readOnlyHint).toBe(true);
+    expect(tools.find((x:any)=>x.name==="deleteGarment").annotations).toMatchObject({readOnlyHint:false,destructiveHint:true,idempotentHint:true});
     const garmentRead = await h.app.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer a" }, payload: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_garment", arguments: { id: garment } } } });
     expect(garmentRead.json().result.content[1]).toMatchObject({ type: "image", mimeType: "image/png", data: "cG5n" });
     const sampleImage = await sharp({ create: { width: 2, height: 2, channels: 3, background: { r: 20, g: 60, b: 90 } } }).png().toBuffer();
@@ -110,7 +114,10 @@ describe("personal Muse grants", () => {
     const readonlyGrants = { authenticate: vi.fn(async (header?: string) => header === "Bearer read-only" ? readonlyGrant : null) } as unknown as PersonalAgentGrantService;
     registerPersonalAgentRoutes(readonlyApp, readonlyGrants, h.session, {} as any, {} as any, {} as any);
     const readonlyTools = await readonlyApp.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer read-only" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
-    expect(readonlyTools.json().result.tools.map((tool: any) => tool.name)).toEqual(["list_garments", "get_garment"]);
+    const readTools=readonlyTools.json().result.tools;
+    expect(readTools.slice(0,2).map((x:any)=>x.name)).toEqual(["list_garments","get_garment"]);
+    expect(readTools).toHaveLength(16); // weather search added to the existing read catalog
+    expect(readTools.slice(2).every((x:any)=>x.annotations.readOnlyHint)).toBe(true);
     const forbidden = await readonlyApp.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer read-only" }, payload: { action: "createGarment", args: { clientMutationId: garment, payload: { name: "x" } } } });
     expect(forbidden.statusCode).toBe(403);
     await readonlyApp.close();

@@ -1,6 +1,6 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
-  COLOR_CATALOG,
+  COLOR_CATALOG, COLOR_HUE_GROUPS,
   COLOR_SWATCHES,
   GARMENT_CATEGORY_CATALOG,
   GARMENT_STATUS_LABELS,
@@ -9,10 +9,10 @@ import {
 } from '../generated/catalog';
 import {
   type AttributeDraft,
-  type ClosetLocation,
   type ColorInfo,
   type ColorMode,
   type GarmentStatus,
+  type ReviewField,
 } from '../contract';
 import { Minus, Plus } from './Icons';
 
@@ -22,17 +22,18 @@ export function AttributeEditor({
   draft,
   onChange,
   includeGarmentOnly,
-  locations,
   errorText,
   disabled,
+  reviewField,
 }: {
   draft: AttributeDraft;
   onChange: (next: AttributeDraft) => void;
   includeGarmentOnly: boolean;
-  locations: ClosetLocation[];
   errorText: string | null;
   disabled?: boolean;
+  reviewField?: ReviewField;
 }) {
+  const [colorGroup, setColorGroup] = useState<string>(() => COLOR_HUE_GROUPS.find(g=>(g.colors as readonly string[]).includes(draft.colors.mode==="multicolor"?draft.colors.primaries[0]:draft.colors.primary))?.id ?? "neutral");
   const activeGroup = useMemo(
     () => GARMENT_CATEGORY_CATALOG.find((g) => g.id === draft.category),
     [draft.category],
@@ -133,6 +134,7 @@ export function AttributeEditor({
     onChange({ ...draft, [field]: String(next) });
   };
 
+  const show = (...fields: ReviewField[]) => !reviewField || fields.includes(reviewField);
   return (
     <div className="stack">
       {errorText ? (
@@ -141,7 +143,7 @@ export function AttributeEditor({
         </div>
       ) : null}
 
-      <label className="form-field">
+      {show("name") && <label className="form-field">
         <span className="form-label">
           <span>名称</span>
           <span className="form-hint tabular">{draft.name.trim().length}/60</span>
@@ -155,9 +157,9 @@ export function AttributeEditor({
           onChange={(e) => onChange({ ...draft, name: e.target.value })}
           placeholder="输入单品名称"
         />
-      </label>
+      </label>}
 
-      <div className="form-field">
+      {show("category") && <div className="form-field">
         <span className="form-label">分类</span>
         <div className="chip-row">
           {GARMENT_CATEGORY_CATALOG.map((group) => (
@@ -179,9 +181,9 @@ export function AttributeEditor({
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
-      {activeGroup && activeGroup.subcategories.length > 0 ? (
+      {show("category", "subcategory") && activeGroup && activeGroup.subcategories.length > 0 ? (
         <div className="form-field">
           <span className="form-label">
             <span>细分</span>
@@ -217,7 +219,7 @@ export function AttributeEditor({
         </div>
       ) : null}
 
-      <div className="form-field">
+      {show("colors") && <div className="form-field">
         <span className="form-label">
           <span>颜色</span>
           <span className="form-hint">总数上限 3 色</span>
@@ -250,8 +252,10 @@ export function AttributeEditor({
             已选 {draft.colors.primaries.length}/3 色（至少保留 2 色）。
           </p>
         ) : null}
+        <p className="muted-note">已选：{selectedColors.join(" / ") || "未标注"}</p>
+        <div className="chip-row">{COLOR_HUE_GROUPS.map(g => <button key={g.id} type="button" disabled={disabled} className={`chip ${colorGroup === g.id ? "selected" : ""}`} onClick={() => setColorGroup(g.id)}>{g.label}</button>)}</div>
         <div className="swatch-grid">
-          {COLOR_CATALOG.map((entry) => {
+          {COLOR_CATALOG.filter(c => COLOR_HUE_GROUPS.some(g => g.id === colorGroup && (g.colors as readonly string[]).includes(c.value))).map((entry) => {
             const swatch = COLOR_SWATCHES[entry.value];
             const isSelected = selectedColors.includes(entry.value);
             return (
@@ -266,7 +270,7 @@ export function AttributeEditor({
                   className="swatch-dot"
                   style={{
                     background: swatch?.bg ?? '#ccc',
-                    borderColor: swatch?.border ?? 'rgba(29,34,40,0.18)',
+                    borderColor: swatch?.border ?? 'var(--color-label-edge)',
                   }}
                 />
                 <span>{entry.value}</span>
@@ -274,9 +278,11 @@ export function AttributeEditor({
             );
           })}
         </div>
-      </div>
+      </div>}
 
-      <div className="form-field">
+      {!reviewField && <><div className="form-field"><label className="form-label">商品官方色名（可选）</label><input className="text-input" maxLength={120} disabled={disabled} value={draft.productColorName ?? ""} onChange={e => onChange({...draft, productColorName:e.target.value})}/></div>
+      <div className="form-field"><label className="form-label">商品官方色号（可选）</label><input className="text-input" maxLength={80} disabled={disabled} value={draft.productColorCode ?? ""} onChange={e => onChange({...draft, productColorCode:e.target.value})}/></div></>}
+      {show("seasons") && <div className="form-field">
         <span className="form-label">季节</span>
         <div className="chip-row">
           {SEASON_CATALOG.map((season) => (
@@ -291,9 +297,9 @@ export function AttributeEditor({
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
-      <div className="form-field">
+      {show("styles") && <div className="form-field">
         <span className="form-label">风格</span>
         <div className="chip-row">
           {STYLE_CATALOG.map((style) => (
@@ -308,11 +314,11 @@ export function AttributeEditor({
             </button>
           ))}
         </div>
-      </div>
+      </div>}
 
-      <div className="form-field">
+      {show("temperatureRange") && <div className="form-field">
         <span className="form-label">
-          <span>适穿温度</span>
+          <span>适穿温度（参考）</span>
           {draft.minC || draft.maxC ? (
             <button
               type="button"
@@ -324,6 +330,7 @@ export function AttributeEditor({
             </button>
           ) : null}
         </span>
+        <span className="section-meta">随内搭、外搭、活动及个人体感而变化；无适穿温度的单品可置空。</span>
         <div className="stepper-grid">
           <div className="stepper">
             <button
@@ -368,27 +375,10 @@ export function AttributeEditor({
             </button>
           </div>
         </div>
-      </div>
+      </div>}
 
-      {includeGarmentOnly ? (
+      {!reviewField && includeGarmentOnly ? (
         <>
-          <div className="form-field">
-            <span className="form-label">位置</span>
-            <div className="chip-row">
-              {locations.map((loc) => (
-                <button
-                  key={loc.id}
-                  type="button"
-                  disabled={disabled}
-                  className={`chip ${draft.locationId === loc.id ? 'selected' : ''}`}
-                  onClick={() => onChange({ ...draft, locationId: loc.id })}
-                >
-                  {loc.name}
-                </button>
-              ))}
-            </div>
-          </div>
-
           <div className="form-field">
             <span className="form-label">状态</span>
             <div className="segmented" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
@@ -409,7 +399,7 @@ export function AttributeEditor({
       ) : null}
 
       <div className="detail-kv-grid">
-        <label className="form-field">
+        {show("material") && <label className="form-field">
           <span className="form-label">材质</span>
           <input
             type="text"
@@ -420,8 +410,8 @@ export function AttributeEditor({
             onChange={(e) => onChange({ ...draft, material: e.target.value })}
             placeholder="例如：纯棉 / 羊绒"
           />
-        </label>
-        <label className="form-field">
+        </label>}
+        {!reviewField && <label className="form-field">
           <span className="form-label">价格（元）</span>
           <input
             type="number"
@@ -433,10 +423,10 @@ export function AttributeEditor({
             onChange={(e) => onChange({ ...draft, price: e.target.value })}
             placeholder="可选"
           />
-        </label>
+        </label>}
       </div>
 
-      <label className="form-field">
+      {!reviewField && <label className="form-field">
         <span className="form-label">
           <span>备注</span>
           <span className="form-hint tabular">{draft.notes.length}/200</span>
@@ -449,7 +439,7 @@ export function AttributeEditor({
           onChange={(e) => onChange({ ...draft, notes: e.target.value })}
           placeholder="记录版型、养护或搭配心得"
         />
-      </label>
+      </label>}
     </div>
   );
 }

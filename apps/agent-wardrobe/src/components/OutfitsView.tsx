@@ -11,12 +11,14 @@ import {
 } from '../contract';
 import { dataSource, invalidateAllWardrobeQueries } from '../data';
 import {
+  copyText,
   currentYearMonth,
   formatDateWithWeekday,
   makeMutationId,
   todayIsoDate,
 } from '../utils/helpers';
-import { buildPlanForDatePrompt } from '../utils/prompts';
+import { buildOutfitImagePrompt, buildPlanForDatePrompt } from '../utils/prompts';
+import { SavedOutfitFlatLay } from './SavedOutfitFlatLay';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -82,6 +84,7 @@ export function OutfitsView({
   const [subTab, setSubTab] = useState<OutfitSubTab>(initialSubTab ?? 'saved');
   const [sourceFilter, setSourceFilter] = useState<'all' | OutfitSource>('all');
   const [selectedOutfitId, setSelectedOutfitId] = useState<string | null>(null);
+  const [showSavedCover, setShowSavedCover] = useState(false);
   const [editOutfitName, setEditOutfitName] = useState('');
   const [editOutfitScene, setEditOutfitScene] = useState('');
   const [outfitConfirmDel, setOutfitConfirmDel] = useState(false);
@@ -111,12 +114,6 @@ export function OutfitsView({
     queryFn: () => dataSource.listGarments({ limit: 200 }),
   });
 
-  const garmentMap = useMemo(() => {
-    const map = new Map<string, Garment>();
-    for (const g of garmentsQuery.data?.items ?? []) map.set(g.id, g);
-    return map;
-  }, [garmentsQuery.data]);
-
   const outfitsQuery = useQuery({
     queryKey: ['outfits', sourceFilter],
     enabled: subTab === 'saved',
@@ -135,6 +132,52 @@ export function OutfitsView({
     enabled: Boolean(selectedOutfitId),
     queryFn: () => dataSource.getOutfit({ id: selectedOutfitId! }),
   });
+
+  // The existing fast 200-member index is only a cache, not a wardrobe limit.
+  // Read exact missing ids through the same owner-scoped action, in small
+  // batches. Archived/missing records remain honest placeholders.
+  const missingMemberIds = useMemo(() => {
+    const known = new Set(garmentsQuery.data?.items.map(g => g.id) ?? []);
+    const all = new Set([
+      ...(subTab === 'saved' ? outfitsQuery.data?.items.flatMap(o => o.itemIds) ?? [] : []),
+      ...(outfitDetailQuery.data?.itemIds ?? []),
+    ]);
+    return [...all].filter(id => !known.has(id)).sort();
+  }, [garmentsQuery.data, outfitsQuery.data, outfitDetailQuery.data, subTab]);
+  const missingMembersQuery = useQuery({
+    queryKey: ['garments', 'saved-outfit-members', missingMemberIds],
+    enabled: garmentsQuery.isSuccess && missingMemberIds.length > 0,
+    queryFn: async () => {
+      const result: Garment[] = [];
+      for (let i = 0; i < missingMemberIds.length; i += 4) {
+        const batch = await Promise.all(missingMemberIds.slice(i, i + 4).map(async id => {
+          try { return await dataSource.getGarment({ id }); }
+          catch (err) {
+            if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+            if (err instanceof ActionError && err.code === 'not_found') return null;
+            throw err;
+          }
+        }));
+        result.push(...batch.filter((g): g is Garment => Boolean(g)));
+      }
+      return result;
+    },
+  });
+  const garmentMap = useMemo(() => {
+    const map = new Map<string, Garment>();
+    for (const g of garmentsQuery.data?.items ?? []) map.set(g.id, g);
+    for (const g of missingMembersQuery.data ?? []) map.set(g.id, g);
+    return map;
+  }, [garmentsQuery.data, missingMembersQuery.data]);
+  const resolvingMembers = garmentsQuery.isLoading || (missingMemberIds.length > 0 && missingMembersQuery.isLoading);
+  const outfitImagePrompt = outfitDetailQuery.data
+    ? buildOutfitImagePrompt(outfitDetailQuery.data, garmentMap)
+    : null;
+  const copyOutfitImagePrompt = async (prompt: string) => {
+    const ok = await copyText(prompt);
+    onToast(ok ? '穿搭生图指令已复制，回 AI 对话粘贴即可' : '复制失败，请重试', ok ? 'success' : 'warn');
+  };
+  useEffect(() => { setShowSavedCover(false); }, [selectedOutfitId]);
 
   useEffect(() => {
     if (outfitDetailQuery.data) {
@@ -296,9 +339,9 @@ export function OutfitsView({
           if (next !== 'packing') setActiveTripSlug(null);
         }}
         options={[
-          { value: 'saved', label: '收藏' },
-          { value: 'plans', label: '计划' },
-          { value: 'packing', label: '打包' },
+          { value: 'saved', label: '我的套装' },
+          { value: 'plans', label: '穿搭日历' },
+          { value: 'packing', label: '旅行打包' },
         ]}
       />
 
@@ -337,31 +380,20 @@ export function OutfitsView({
               description="在对话里生成喜欢的搭配或上传实拍，确认收藏后会出现在这里。"
             />
           ) : (
-            <div className="item-grid">
+            <div className="saved-outfits-list">
               {outfitsQuery.data?.items.map((o) => (
                 <button
                   key={o.id}
                   type="button"
-                  className="item-card"
-                  onClick={() => setSelectedOutfitId(o.id)}
+                  className="saved-outfit-card"
+                  onClick={() => { setShowSavedCover(false); setSelectedOutfitId(o.id); }}
                 >
-                  <SmartImage
-                    image={o.coverImage}
-                    alt={o.name}
-                    onRefreshSignature={() => outfitsQuery.refetch()}
-                  >
-                    <span className={`media-corner-badge ${o.source === 'ai_generated' ? 'ai' : 'success'}`}>
-                      {o.source === 'ai_generated' ? 'AI 生成' : '实拍'}
-                    </span>
-                  </SmartImage>
-                  <div className="item-card-body">
-                    <div className="item-card-title">{o.name}</div>
-                    <div className="item-card-meta tabular">
-                      <span>{o.scene || '日常'}</span>
-                      <span>·</span>
-                      <span>{o.itemIds.length} 件</span>
-                    </div>
+                  <div className="saved-outfit-heading">
+                    <h2 className="saved-outfit-title">{o.name}</h2>
+                    <ChevronRight size={16} aria-hidden="true" className="saved-outfit-chevron" />
                   </div>
+                  <SavedOutfitFlatLay itemIds={o.itemIds} garmentMap={garmentMap} resolving={resolvingMembers}
+                    onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />
                 </button>
               ))}
             </div>
@@ -669,20 +701,39 @@ export function OutfitsView({
           <div className="skeleton" style={{ aspectRatio: '3 / 4', maxWidth: 300, margin: '0 auto', borderRadius: 22 }} />
         ) : outfitDetailQuery.data ? (
           <div className="detail-split">
-            <div className="detail-split-media carousel-stage">
-              <SmartImage image={outfitDetailQuery.data.coverImage} alt={outfitDetailQuery.data.name} variant="original">
-                <span
-                  className={`media-corner-badge ${
-                    outfitDetailQuery.data.source === 'ai_generated' ? 'ai' : 'success'
-                  }`}
-                >
-                  {outfitDetailQuery.data.source === 'ai_generated' ? 'AI 生成' : '实拍'}
-                </span>
-              </SmartImage>
-            </div>
+            <section className="saved-outfit-detail-media">
+              <div className="row-between">
+                <h3 className="section-title">{showSavedCover ? '原保存封面' : '真实单品拼贴'}</h3>
+                {outfitDetailQuery.data.coverImage ? (
+                  <button type="button" className="tap-link" onClick={() => setShowSavedCover(value => !value)}>
+                    {showSavedCover ? '回到单品拼贴' : '查看原保存封面'}
+                  </button>
+                ) : null}
+              </div>
+              {showSavedCover && outfitDetailQuery.data.coverImage ? (
+                <div className="saved-outfit-original-cover">
+                  <SmartImage image={outfitDetailQuery.data.coverImage} alt={`${outfitDetailQuery.data.name} 原保存封面`} variant="original"
+                    onRefreshSignature={() => outfitDetailQuery.refetch()}>
+                    <span className={`media-corner-badge ${outfitDetailQuery.data.source === 'ai_generated' ? 'ai' : 'success'}`}>
+                      {outfitDetailQuery.data.source === 'ai_generated' ? 'AI 来源' : '实拍来源'}
+                    </span>
+                  </SmartImage>
+                </div>
+              ) : <SavedOutfitFlatLay itemIds={outfitDetailQuery.data.itemIds} garmentMap={garmentMap} resolving={resolvingMembers}
+                onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />}
+              {outfitImagePrompt ? (
+                <button type="button" className="tap-link" style={{ margin: 0, width: '100%', justifyContent: 'center' }}
+                  onClick={() => void copyOutfitImagePrompt(outfitImagePrompt)}>
+                  复制穿搭生图指令
+                </button>
+              ) : null}
+            </section>
 
             <div className="stack">
             <div className="card-compact stack">
+              <div className="row-between section-meta">
+                <span>来源</span><span>{outfitDetailQuery.data.source === 'ai_generated' ? 'AI 生成' : '实拍'}</span>
+              </div>
               <label className="form-field">
                 <span className="form-label">搭配名称</span>
                 <input

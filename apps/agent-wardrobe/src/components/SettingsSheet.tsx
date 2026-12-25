@@ -4,6 +4,10 @@ import { APP_DATA_MODE, dataSource, invalidateAllWardrobeQueries } from '../data
 import { copyText, makeMutationId } from '../utils/helpers';
 import { COMMON_PROMPTS } from '../utils/prompts';
 import { CheckCircle2, Copy, WifiOff } from './Icons';
+import {collectWeatherAttribution,weatherCards} from "../utils/weatherForecast";
+import {matchedAirQuality,uvMeter,WHO_UV_ATTRIBUTION} from "../utils/weatherAirQuality";
+import type {TodayView,WeatherAttribution} from "../contract";
+import {WeatherAttributionDetails} from "./WeatherForecastCards";
 import { OverlaySheet } from './UiPrimitives';
 
 const MODE_LABELS = {
@@ -36,6 +40,20 @@ export function SettingsSheet({
     enabled: open,
     queryFn: () => dataSource.getConnectionStatus(),
   });
+
+  const weatherMetaQuery=useQuery({queryKey:['today'],enabled:open&&statusQuery.data?.connected===true,queryFn:()=>dataSource.getToday(),staleTime:60_000});
+  // Detail data are lazy. Include AQI/UV attribution only if this verified day's
+  // details are already cached; opening settings never requests another provider.
+  const weatherExtra:WeatherAttribution[]=[];
+  if(weatherMetaQuery.data)for(const card of weatherCards(weatherMetaQuery.data)){
+    const cached=qc.getQueryData<TodayView>(['today',card.date,'weather-detail']);
+    const detail=cached?.weatherDetail;
+    if(cached?.date!==card.date||!detail||detail.date!==card.date||detail.city!==card.city||detail.locationId!==card.locationId)continue;
+    const aqi=matchedAirQuality(detail,card,weatherMetaQuery.data.date);
+    if(aqi)weatherExtra.push(aqi.attribution);
+    if(uvMeter(detail.daily?.uvIndex))weatherExtra.push(WHO_UV_ATTRIBUTION);
+  }
+  const weatherSources=collectWeatherAttribution(weatherMetaQuery.data,weatherExtra);
 
   const handleSaveToken = async () => {
     if (!dataSource.saveConnectionToken) return;
@@ -170,6 +188,7 @@ export function SettingsSheet({
             </div>
           ))}
         </section>
+        {weatherSources.length>0&&<section className="card-compact stack-sm"><span className="section-title">天气数据来源与许可</span><WeatherAttributionDetails entries={weatherSources}/></section>}
       </div>
     </OverlaySheet>
   );

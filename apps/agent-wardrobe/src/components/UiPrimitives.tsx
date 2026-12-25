@@ -23,6 +23,7 @@ import {
 } from '../contract';
 import { COLOR_SWATCHES } from '../generated/catalog';
 import { copyText } from '../utils/helpers';
+import { readForegroundBounds, subjectFitVariables, type SubjectFitVariables, type AlphaBounds } from '../utils/subjectImageFit';
 
 export type TabKey = 'today' | 'wardrobe' | 'outfits' | 'wishlist';
 
@@ -182,6 +183,12 @@ export function OverlaySheet({
 
     const handlePop = () => {
       if (overlayStack[overlayStack.length - 1] !== id) return;
+      if (
+        window.history.state &&
+        (window.history.state as { awOverlay?: string }).awOverlay === id
+      ) {
+        return;
+      }
       closedByPopRef.current = true;
       onCloseRef.current();
     };
@@ -441,7 +448,7 @@ export function ColorBadges({
               className="swatch-mini"
               style={{
                 background: sw?.bg ?? '#9aa3ab',
-                borderColor: sw?.border ?? 'rgba(29,34,40,0.22)',
+                borderColor: sw?.border ?? 'var(--color-swatch-edge-strong)',
               }}
             />
           );
@@ -497,11 +504,39 @@ export function SmartImage({
 }) {
   const src = image ? (variant === 'original' ? image.originalUrl : image.thumbUrl) : '';
   const [failed, setFailed] = useState(false);
+  const [subject, setSubject] = useState<{ src: string; bounds: AlphaBounds; width: number; height: number } | null>(null);
+  const [subjectFit, setSubjectFit] = useState<{ src: string; vars: SubjectFitVariables } | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
   const retriedRef = useRef<string | null>(null);
 
   useEffect(() => {
     setFailed(false);
   }, [src]);
+
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (subject?.src !== src || !frame || failed ||
+        typeof CSS === 'undefined' || !CSS.supports('overflow', 'clip')) {
+      setSubjectFit(null);
+      return;
+    }
+    const update = () => {
+      const vars = subjectFitVariables(subject.bounds, subject.width, subject.height, frame.clientWidth, frame.clientHeight);
+      setSubjectFit(prev => vars && prev?.src === src &&
+        prev.vars['--subject-image-width'] === vars['--subject-image-width'] &&
+        prev.vars['--subject-center-x'] === vars['--subject-center-x'] &&
+        prev.vars['--subject-center-y'] === vars['--subject-center-y']
+        ? prev : vars ? { src, vars } : null);
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', update);
+      return () => window.removeEventListener('resize', update);
+    }
+    const observer = new ResizeObserver(update);
+    observer.observe(frame);
+    return () => observer.disconnect();
+  }, [subject, src, failed]);
 
   const handleError = () => {
     const key = image?.assetId ?? src;
@@ -522,11 +557,48 @@ export function SmartImage({
           <span>{image ? '图片待刷新' : '已移除'}</span>
         </div>
       ) : (
-        <img src={src} alt={alt} loading="lazy" onError={handleError} />
+        <div ref={frameRef} className="smart-image-fit" data-alpha-bounds={subjectFit?.src === src ? 'true' : undefined}
+          style={subjectFit?.src === src ? subjectFit.vars as React.CSSProperties : undefined}>
+          <img
+            key={src}
+            src={src}
+            alt={alt}
+            loading="lazy"
+            onError={handleError}
+            onLoad={(event) => {
+              const img = event.currentTarget;
+              const bounds = readForegroundBounds(img);
+              setSubject(bounds ? { src, bounds, width: img.naturalWidth, height: img.naturalHeight } : null);
+            }}
+          />
+        </div>
       )}
       {children}
     </div>
   );
+}
+
+/** The authoritative image metadata is attached to this exact asset, not
+ * the current primary slot. Older images can honestly have unknown sources. */
+export function ImageSourceNote({ image }: { image?: ImageRef | null }) {
+  const p=image?.provenance;
+  const labels={official_product:'官网同款商品图',verified_retail:'可信电商同款图',owner_photo:'本人实拍',ai_reconstruction:'AI 忠实还原',ai_generated_outfit:'AI 生成套装效果图'};
+  const approximate=!!(p&&(p.kind==="official_product"||p.kind==="verified_retail")&&typeof p.note==="string"&&p.note.startsWith("近似商品图："));
+  const label=approximate?"近似商品图":p&&Object.prototype.hasOwnProperty.call(labels,p.kind)?labels[p.kind]:undefined;
+  if(!p||!label)return null;
+  let url:string|undefined;
+  if(typeof p.sourceUrl==="string"){
+    try{
+      const u=new URL(p.sourceUrl);
+      if(u.protocol==='https:'&&u.hostname.includes('.')&&!u.username&&!u.password&&
+        ![...u.searchParams.keys()].some(k=>/token|signature|password|session|credential|api[_-]?key|authorization/i.test(k))&&
+        !/token|signature|password|session|credential|authorization/i.test(u.hash))url=u.href;
+    }catch{/* Never expose an untrusted image or secret URL. */}
+  }
+  return <div className="image-source-note" aria-label="图片来源">
+    <span className="badge badge-neutral">{label}</span>
+    {url?<a className="tap-link" href={url} target="_blank" rel="noopener noreferrer">查看出处</a>:null}
+  </div>;
 }
 
 export function SkeletonGrid({ count = 6 }: { count?: number }) {

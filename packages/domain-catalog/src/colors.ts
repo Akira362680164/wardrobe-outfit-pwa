@@ -60,11 +60,26 @@ export const COLOR_CATALOG: readonly ColorCatalogEntry[] = [
   { value: "紫", swatch: "#8C4A86", family: "special", aliases: ["紫色", "紫罗兰"] },
   { value: "金", swatch: "#C6A15B", border: "rgba(29,34,40,0.12)", family: "special", aliases: ["金色", "金属金", "香槟金"] },
   { value: "银", swatch: "#B8C0C8", border: "rgba(29,34,40,0.16)", family: "special", aliases: ["银色", "金属银", "银灰"] },
+  { value: "浅灰", swatch: "#B5B7BA", family: "neutral_earth", aliases: [] },
+  { value: "奶油黄", swatch: "#F5E8B6", family: "warm", aliases: [] },
+  { value: "橘粉", swatch: "#EEA48A", family: "warm", aliases: [] },
+  { value: "玫红", swatch: "#C2487B", family: "warm", aliases: [] },
+  { value: "砖红", swatch: "#A84E36", family: "warm", aliases: [] },
+  { value: "珊瑚红", swatch: "#EB7168", family: "warm", aliases: [] },
+  { value: "草莓红", swatch: "#DC454F", family: "warm", aliases: [] },
+  { value: "薄荷绿", swatch: "#A7D8CA", family: "blue_green", aliases: [] },
+  { value: "鼠尾草绿", swatch: "#9AAA98", family: "blue_green", aliases: [] },
+  { value: "青", swatch: "#3E9A9E", family: "blue_green", aliases: [] },
+  { value: "宝蓝", swatch: "#2752AC", family: "blue_green", aliases: [] },
+  { value: "雾蓝", swatch: "#819BAE", family: "blue_green", aliases: [] },
+  { value: "钢铁蓝", swatch: "#526F83", family: "blue_green", aliases: ["钢蓝"] },
+  { value: "薰衣草紫", swatch: "#B0A0D3", family: "special", aliases: [] },
+  { value: "铜", swatch: "#B57954", family: "special", aliases: [] },
 ] as const;
 
 export type SystemColor = (typeof COLOR_CATALOG)[number]["value"];
 
-/** 26 色顺序数组。 */
+/** 保留历史26色原顺序，扩展色追加。 */
 export const COLOR_OPTIONS: readonly SystemColor[] = COLOR_CATALOG.map((entry) => entry.value);
 
 /** 12 个常用色 — 顺序固定且与扩展色互不影响。 */
@@ -88,22 +103,22 @@ export const EXTENDED_COLOR_GROUPS: readonly ExtendedColorGroup[] = [
   {
     family: "neutral_earth",
     label: "中性与大地色",
-    colors: ["深灰", "杏", "驼", "咖啡"],
+    colors: ["深灰", "杏", "驼", "咖啡", "浅灰"],
   },
   {
     family: "warm",
     label: "红橙黄色系",
-    colors: ["酒红", "橙", "黄"],
+    colors: ["酒红", "橙", "黄", "奶油黄", "橘粉", "玫红", "砖红", "珊瑚红", "草莓红"],
   },
   {
     family: "blue_green",
     label: "蓝绿色系",
-    colors: ["天蓝", "藏青", "橄榄绿", "墨绿"],
+    colors: ["天蓝", "藏青", "橄榄绿", "墨绿", "薄荷绿", "鼠尾草绿", "青", "宝蓝", "雾蓝", "钢铁蓝"],
   },
   {
     family: "special",
     label: "特殊色",
-    colors: ["紫", "金", "银"],
+    colors: ["紫", "金", "银", "薰衣草紫", "铜"],
   },
 ];
 
@@ -233,3 +248,21 @@ function assertCatalogInvariants(): void {
 }
 
 assertCatalogInvariants();
+
+/** Semantic hue groups (independent of legacy palette family). */
+export const COLOR_HUE_GROUPS = [
+  { id: "neutral", label: "黑白灰系", colors: ["黑","白","灰","深灰","浅灰","米白"] },
+  { id: "earth", label: "大地色系", colors: ["米","卡其","棕","杏","驼","咖啡"] },
+  { id: "red", label: "红色系", colors: ["红","酒红","砖红","珊瑚红","草莓红"] },
+  { id: "pink", label: "粉色系", colors: ["粉","橘粉","玫红"] },
+  { id: "orange", label: "橙色系", colors: ["橙"] },
+  { id: "yellow", label: "黄色系", colors: ["黄","奶油黄"] },
+  { id: "green", label: "绿色及青色系", colors: ["绿","橄榄绿","墨绿","薄荷绿","鼠尾草绿","青"] },
+  { id: "blue", label: "蓝色系", colors: ["蓝","牛仔蓝","天蓝","藏青","宝蓝","雾蓝","钢铁蓝"] },
+  { id: "purple", label: "紫色系", colors: ["紫","薰衣草紫"] },
+  { id: "metallic", label: "金属色系", colors: ["金","银","铜"] },
+] as const;
+export type ColorHueFamily = (typeof COLOR_HUE_GROUPS)[number]["id"];
+export function getColorHueFamily(color: string): ColorHueFamily | undefined {
+  return COLOR_HUE_GROUPS.find(g => (g.colors as readonly string[]).includes(color))?.id;
+}

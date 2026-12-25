@@ -1,3 +1,4 @@
+import { COLOR_HUE_GROUPS } from "../generated/catalog";
 import {
   ActionError,
   type DataSource,
@@ -143,22 +144,25 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
       const filter = args?.filter ?? {};
       const q = filter.query?.trim().toLowerCase() ?? '';
       const filtered = state.garments.filter((g) => {
+        if (filter.needsReview!==undefined && !!g.needsReview!==filter.needsReview) return false;
         if (q) {
-          const hay = `${g.name} ${g.material ?? ''} ${g.notes ?? ''} ${g.category} ${g.subcategory ?? ''}`.toLowerCase();
+          const hay = `${g.name} ${g.material ?? ''} ${g.notes ?? ''} ${g.category} ${g.subcategory ?? ''} ${g.productColorName ?? ""} ${g.productColorCode ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         if (filter.category && g.category !== filter.category) return false;
+        if(filter.subcategory && g.subcategory!==filter.subcategory) return false;
         if (filter.season && !g.seasons.includes(filter.season) && !g.seasons.includes('all')) return false;
         if (filter.status && g.status !== filter.status) return false;
         if (filter.locationId && g.locationId !== filter.locationId) return false;
-        if (filter.color) {
+        if (filter.color || filter.colorFamily) {
           const cols =
             g.colors.mode === 'single'
               ? [g.colors.primary]
               : g.colors.mode === 'main_with_accent'
                 ? [g.colors.primary, ...g.colors.accents]
                 : g.colors.primaries;
-          if (!cols.includes(filter.color)) return false;
+          if (filter.color && !cols.includes(filter.color)) return false;
+          if(filter.colorFamily && !COLOR_HUE_GROUPS.some(group=>group.id===filter.colorFamily && cols.some(c=>(group.colors as readonly string[]).includes(c)))) return false;
         }
         return true;
       });
@@ -259,10 +263,14 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
             : {}),
           ...(patch.locationId !== undefined ? { locationId: patch.locationId } : {}),
           ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.productColorName !== undefined ? {productColorName:patch.productColorName??undefined}:{}),
+          ...(patch.productColorCode !== undefined ? {productColorCode:patch.productColorCode??undefined}:{}),
           ...(patch.material !== undefined ? { material: patch.material ?? undefined } : {}),
           ...(patch.price !== undefined ? { price: patch.price ?? undefined } : {}),
           ...(patch.notes !== undefined ? { notes: patch.notes ?? undefined } : {}),
-          needsReview: false,
+          ...(patch.measurements !== undefined ? { measurements: patch.measurements===null?undefined:clone(patch.measurements) } : {}),
+          ...(patch.needsReview !== undefined ? { needsReview: patch.needsReview } : {}),
+          ...(patch.reviewIssues !== undefined ? { reviewIssues: clone(patch.reviewIssues) } : {}),
           revision: current.revision + 1,
           updatedAt: new Date().toISOString(),
         };
@@ -529,6 +537,8 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
           ...(patch.temperatureRange !== undefined
             ? { temperatureRange: patch.temperatureRange ?? undefined }
             : {}),
+          ...(patch.productColorName !== undefined ? {productColorName:patch.productColorName??undefined}:{}),
+          ...(patch.productColorCode !== undefined ? {productColorCode:patch.productColorCode??undefined}:{}),
           ...(patch.material !== undefined ? { material: patch.material ?? undefined } : {}),
           ...(patch.price !== undefined ? { price: patch.price ?? undefined } : {}),
           ...(patch.notes !== undefined ? { notes: patch.notes ?? undefined } : {}),

@@ -1,5 +1,10 @@
 /* Design tokens aligned with docs/designs/wardrobe-ui-spec.md Section 2 */
-:root {
+/* Scoped to the app shell as well as the standalone page: embedded hosts
+   may provide different document-level typography/colors. */
+:root,
+.app-shell {
+  --wardora-color-scheme: light;
+  color-scheme: var(--wardora-color-scheme);
   /* Core Palette */
   --color-ink: #1d2228;
   --color-ink-secondary: rgba(29, 34, 40, 0.80);
@@ -28,6 +33,130 @@
   --color-danger: #c42323;
   --color-danger-base: #dc2626;
   --color-danger-soft: rgba(220, 38, 38, 0.10);
+
+  /* Component surface roles: light colors intentionally preserved. */
+  --color-primary-fill: #355c7d;
+  --color-primary-fill-hover: #2c4e6b;
+  --color-on-solid: #ffffff;
+  --color-success-fill-hover: #4a6345;
+  --color-danger-fill-hover: #c42323;
+  --color-selection: rgba(53, 92, 125, 0.22);
+  --color-focus-ring: rgba(53, 92, 125, 0.16);
+  --color-control-glass: rgba(255, 255, 252, 0.78);
+  --color-nav-border: rgba(255, 255, 255, 0.78);
+  --color-hover-wash: rgba(29, 34, 40, 0.04);
+  --color-hover-wash-strong: rgba(29, 34, 40, 0.05);
+  --color-ai-edge: rgba(185, 113, 85, 0.24);
+  --color-ai-soft-hover: rgba(185, 113, 85, 0.22);
+  --color-ai-review-edge: rgba(185, 113, 85, 0.28);
+  --color-ai-banner-edge: rgba(185, 113, 85, 0.26);
+  --color-ai-note-edge: rgba(185, 113, 85, 0.22);
+  --color-danger-edge: rgba(220, 38, 38, 0.22);
+  --color-danger-toast-edge: rgba(196, 35, 35, 0.30);
+  --color-success-edge: rgba(95, 112, 88, 0.26);
+  --color-raised-card: rgba(255, 255, 252, 0.94);
+  --color-media-control: rgba(255, 255, 252, 0.90);
+  --color-label-matte: rgba(255, 255, 252, 0.96);
+  --color-toast-bg: rgba(255, 255, 252, 0.92);
+  --color-label-edge: rgba(29, 34, 40, 0.18);
+  --color-swatch-edge: rgba(29, 34, 40, 0.16);
+  --color-swatch-edge-strong: rgba(29, 34, 40, 0.22);
+  --color-overlay: rgba(29, 34, 40, 0.38);
+  --color-media-badge: rgba(29, 34, 40, 0.78);
+  --color-media-badge-ai: #945238;
+  --color-media-badge-success: #4a6345;
+  --color-media-badge-danger: #c42323;
+  --color-weather-attribution: #777;
+  --color-placeholder: #757575;
+  --color-collage-matte: #f6f0e4;
+  --color-collage-edge: rgba(184, 132, 95, 0.10);
+  --shadow-control: 0 1px 3px rgba(29, 34, 40, 0.10);
+  --shadow-weather: 0 1px 2px rgba(29, 34, 40, 0.03);
+  --shadow-matte-label: 0 1px 3px rgba(29, 34, 40, 0.16);
+  --shadow-collage-cutout: drop-shadow(0 5px 5px rgba(29, 34, 40, 0.18)) drop-shadow(0 1px 1px rgba(29, 34, 40, 0.10));
+  --bg-skeleton: linear-gradient(90deg, #eceee9 25%, #f5f6f2 50%, #eceee9 75%);
+  --bg-temperature: linear-gradient(90deg, #4b7da8 0%, #5f7058 50%, #c87451 100%);
+  --wardora-shell-bg: var(--color-paper);
+  --wardora-shell-image: var(--bg-app-ambient);
+
+  /* Night primitives (used only by the theme selector below). */
+  --night-wardora-color-scheme: dark;
+  --night-color-ink: #f2ece3;
+  --night-color-ink-secondary: #ded5ca;
+  --night-color-muted: #b8aea1;
+  --night-color-paper: #1b1917;
+  --night-color-mist: #2c2824;
+  --night-color-mist-strong: #3a342e;
+  --night-color-surface: #27231f;
+  --night-color-surface-solid: #302b26;
+  --night-color-surface-muted: #2c2824;
+  --night-color-line: #4b443b;
+  --night-color-line-strong: #766a5d;
+  --night-color-primary: #b1cbdc;
+  --night-color-primary-hover: #c8dbe8;
+  --night-color-primary-soft: #34424b;
+  --night-color-primary-fill: #3c5b70;
+  --night-color-primary-fill-hover: #45687e;
+  --night-color-on-solid: #fff6ec;
+  --night-color-success: #b5cba8;
+  --night-color-success-bg: #45603f;
+  --night-color-success-soft: #364335;
+  --night-color-success-fill-hover: #3d5538;
+  --night-color-ai: #e7aa91;
+  --night-color-ai-base: #bc795e;
+  --night-color-ai-soft: #483329;
+  --night-color-shopping: #e2afc1;
+  --night-color-shopping-soft: #46313a;
+  --night-color-danger: #f4a39d;
+  --night-color-danger-base: #a34441;
+  --night-color-danger-soft: #442a28;
+  --night-color-danger-fill-hover: #913735;
+  --night-color-selection: #455d70;
+  --night-color-focus-ring: rgba(177, 203, 220, 0.26);
+  --night-color-control-glass: #302b26;
+  --night-color-nav-border: #51483f;
+  --night-color-hover-wash: #39332d;
+  --night-color-hover-wash-strong: #443c34;
+  --night-color-ai-edge: #805745;
+  --night-color-ai-soft-hover: #593c30;
+  --night-color-ai-review-edge: #805745;
+  --night-color-ai-banner-edge: #805745;
+  --night-color-ai-note-edge: #765344;
+  --night-color-danger-edge: #87504c;
+  --night-color-danger-toast-edge: #a65a54;
+  --night-color-success-edge: #61775a;
+  --night-color-raised-card: #2b2723;
+  --night-color-media-control: rgba(43, 38, 33, 0.94);
+  --night-color-label-matte: #302b26;
+  --night-color-toast-bg: #302b26;
+  --night-color-label-edge: #716458;
+  --night-color-swatch-edge: rgba(242, 236, 227, 0.36);
+  --night-color-swatch-edge-strong: rgba(242, 236, 227, 0.45);
+  --night-color-overlay: rgba(12, 10, 8, 0.66);
+  --night-color-media-badge: rgba(25, 22, 19, 0.86);
+  --night-color-media-badge-ai: #87513c;
+  --night-color-media-badge-success: #466140;
+  --night-color-media-badge-danger: #983c38;
+  --night-color-weather-attribution: #b8aea1;
+  --night-color-placeholder: #b8aea1;
+  --night-color-collage-matte: #4c453d;
+  --night-color-collage-edge: rgba(219, 185, 150, 0.20);
+  --night-shadow-control: 0 1px 3px rgba(0, 0, 0, 0.18);
+  --night-shadow-weather: 0 1px 2px rgba(0, 0, 0, 0.12);
+  --night-shadow-matte-label: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --night-shadow-collage-cutout: drop-shadow(0 5px 5px rgba(0, 0, 0, 0.24)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.16));
+  --night-bg-skeleton: linear-gradient(90deg, #332d27 25%, #443b32 50%, #332d27 75%);
+  --night-bg-temperature: linear-gradient(90deg, #779fbd 0%, #81977a 50%, #d28f72 100%);
+  --night-bg-app-ambient: radial-gradient(circle at 18% 8%, rgba(114, 67, 44, 0.15) 0, transparent 38%), radial-gradient(circle at 82% 92%, rgba(77, 93, 65, 0.10) 0, transparent 40%), linear-gradient(180deg, #1b1917 0%, #211d19 100%);
+  --night-glass-top-bg: rgba(30, 27, 24, 0.96);
+  --night-glass-top-blur: blur(30px) saturate(1.05);
+  --night-glass-nav-bg: rgba(39, 35, 30, 0.96);
+  --night-glass-nav-blur: blur(30px) saturate(1.05);
+  --night-shadow-card: 0 1px 2px rgba(0, 0, 0, 0.14), 0 8px 24px -16px rgba(0, 0, 0, 0.32);
+  --night-shadow-nav: 0 12px 32px -12px rgba(0, 0, 0, 0.54), 0 2px 6px rgba(0, 0, 0, 0.18);
+  --night-shadow-sheet: 0 -10px 40px -12px rgba(0, 0, 0, 0.55);
+  --night-shadow-dialog: 0 24px 64px -20px rgba(0, 0, 0, 0.62);
+  --night-shadow-toast: 0 10px 28px -10px rgba(0, 0, 0, 0.52);
 
   /* Ambient Canvas */
   --bg-app-ambient:
@@ -78,4 +207,173 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
+}
+
+/* System preference fallback for older embedded WebViews. Runtime light
+   mode (from a supported host marker) wins without a reload. */
+@media (prefers-color-scheme: dark) {
+  :root,
+  .app-shell:not([data-wardora-theme="light"]):not([data-wardora-theme="light"] *):not(:is([data-theme="light"], [data-color-scheme="light"], [data-color-mode="light"], .light) *) {
+    --wardora-color-scheme: var(--night-wardora-color-scheme);
+    --color-ink: var(--night-color-ink);
+    --color-ink-secondary: var(--night-color-ink-secondary);
+    --color-muted: var(--night-color-muted);
+    --color-paper: var(--night-color-paper);
+    --color-mist: var(--night-color-mist);
+    --color-mist-strong: var(--night-color-mist-strong);
+    --color-surface: var(--night-color-surface);
+    --color-surface-solid: var(--night-color-surface-solid);
+    --color-surface-muted: var(--night-color-surface-muted);
+    --color-line: var(--night-color-line);
+    --color-line-strong: var(--night-color-line-strong);
+    --color-primary: var(--night-color-primary);
+    --color-primary-hover: var(--night-color-primary-hover);
+    --color-primary-soft: var(--night-color-primary-soft);
+    --color-primary-fill: var(--night-color-primary-fill);
+    --color-primary-fill-hover: var(--night-color-primary-fill-hover);
+    --color-on-solid: var(--night-color-on-solid);
+    --color-success: var(--night-color-success);
+    --color-success-bg: var(--night-color-success-bg);
+    --color-success-soft: var(--night-color-success-soft);
+    --color-success-fill-hover: var(--night-color-success-fill-hover);
+    --color-ai: var(--night-color-ai);
+    --color-ai-base: var(--night-color-ai-base);
+    --color-ai-soft: var(--night-color-ai-soft);
+    --color-shopping: var(--night-color-shopping);
+    --color-shopping-soft: var(--night-color-shopping-soft);
+    --color-danger: var(--night-color-danger);
+    --color-danger-base: var(--night-color-danger-base);
+    --color-danger-soft: var(--night-color-danger-soft);
+    --color-danger-fill-hover: var(--night-color-danger-fill-hover);
+    --color-selection: var(--night-color-selection);
+    --color-focus-ring: var(--night-color-focus-ring);
+    --color-control-glass: var(--night-color-control-glass);
+    --color-nav-border: var(--night-color-nav-border);
+    --color-hover-wash: var(--night-color-hover-wash);
+    --color-hover-wash-strong: var(--night-color-hover-wash-strong);
+    --color-ai-edge: var(--night-color-ai-edge);
+    --color-ai-soft-hover: var(--night-color-ai-soft-hover);
+    --color-ai-review-edge: var(--night-color-ai-review-edge);
+    --color-ai-banner-edge: var(--night-color-ai-banner-edge);
+    --color-ai-note-edge: var(--night-color-ai-note-edge);
+    --color-danger-edge: var(--night-color-danger-edge);
+    --color-danger-toast-edge: var(--night-color-danger-toast-edge);
+    --color-success-edge: var(--night-color-success-edge);
+    --color-raised-card: var(--night-color-raised-card);
+    --color-media-control: var(--night-color-media-control);
+    --color-label-matte: var(--night-color-label-matte);
+    --color-toast-bg: var(--night-color-toast-bg);
+    --color-label-edge: var(--night-color-label-edge);
+    --color-swatch-edge: var(--night-color-swatch-edge);
+    --color-swatch-edge-strong: var(--night-color-swatch-edge-strong);
+    --color-overlay: var(--night-color-overlay);
+    --color-media-badge: var(--night-color-media-badge);
+    --color-media-badge-ai: var(--night-color-media-badge-ai);
+    --color-media-badge-success: var(--night-color-media-badge-success);
+    --color-media-badge-danger: var(--night-color-media-badge-danger);
+    --color-weather-attribution: var(--night-color-weather-attribution);
+    --color-placeholder: var(--night-color-placeholder);
+    --color-collage-matte: var(--night-color-collage-matte);
+    --color-collage-edge: var(--night-color-collage-edge);
+    --shadow-control: var(--night-shadow-control);
+    --shadow-weather: var(--night-shadow-weather);
+    --shadow-matte-label: var(--night-shadow-matte-label);
+    --shadow-collage-cutout: var(--night-shadow-collage-cutout);
+    --bg-skeleton: var(--night-bg-skeleton);
+    --bg-temperature: var(--night-bg-temperature);
+    --bg-app-ambient: var(--night-bg-app-ambient);
+    --glass-top-bg: var(--night-glass-top-bg);
+    --glass-top-blur: var(--night-glass-top-blur);
+    --glass-nav-bg: var(--night-glass-nav-bg);
+    --glass-nav-blur: var(--night-glass-nav-blur);
+    --shadow-card: var(--night-shadow-card);
+    --shadow-nav: var(--night-shadow-nav);
+    --shadow-sheet: var(--night-shadow-sheet);
+    --shadow-dialog: var(--night-shadow-dialog);
+    --shadow-toast: var(--night-shadow-toast);
+  }
+}
+
+/* Explicit resolved mode on the app-owned root also works when the host
+   exposes dark mode but its WebView does not forward the OS media query. */
+[data-wardora-theme="dark"] .app-shell,
+.app-shell[data-wardora-theme="dark"],
+:is([data-theme="dark"], [data-color-scheme="dark"], [data-color-mode="dark"], .dark) .app-shell:not([data-wardora-theme="light"] *):not(:is([data-theme="light"], [data-color-scheme="light"], [data-color-mode="light"], .light) *) {
+  --wardora-color-scheme: var(--night-wardora-color-scheme);
+  --color-ink: var(--night-color-ink);
+  --color-ink-secondary: var(--night-color-ink-secondary);
+  --color-muted: var(--night-color-muted);
+  --color-paper: var(--night-color-paper);
+  --color-mist: var(--night-color-mist);
+  --color-mist-strong: var(--night-color-mist-strong);
+  --color-surface: var(--night-color-surface);
+  --color-surface-solid: var(--night-color-surface-solid);
+  --color-surface-muted: var(--night-color-surface-muted);
+  --color-line: var(--night-color-line);
+  --color-line-strong: var(--night-color-line-strong);
+  --color-primary: var(--night-color-primary);
+  --color-primary-hover: var(--night-color-primary-hover);
+  --color-primary-soft: var(--night-color-primary-soft);
+  --color-primary-fill: var(--night-color-primary-fill);
+  --color-primary-fill-hover: var(--night-color-primary-fill-hover);
+  --color-on-solid: var(--night-color-on-solid);
+  --color-success: var(--night-color-success);
+  --color-success-bg: var(--night-color-success-bg);
+  --color-success-soft: var(--night-color-success-soft);
+  --color-success-fill-hover: var(--night-color-success-fill-hover);
+  --color-ai: var(--night-color-ai);
+  --color-ai-base: var(--night-color-ai-base);
+  --color-ai-soft: var(--night-color-ai-soft);
+  --color-shopping: var(--night-color-shopping);
+  --color-shopping-soft: var(--night-color-shopping-soft);
+  --color-danger: var(--night-color-danger);
+  --color-danger-base: var(--night-color-danger-base);
+  --color-danger-soft: var(--night-color-danger-soft);
+  --color-danger-fill-hover: var(--night-color-danger-fill-hover);
+  --color-selection: var(--night-color-selection);
+  --color-focus-ring: var(--night-color-focus-ring);
+  --color-control-glass: var(--night-color-control-glass);
+  --color-nav-border: var(--night-color-nav-border);
+  --color-hover-wash: var(--night-color-hover-wash);
+  --color-hover-wash-strong: var(--night-color-hover-wash-strong);
+  --color-ai-edge: var(--night-color-ai-edge);
+  --color-ai-soft-hover: var(--night-color-ai-soft-hover);
+  --color-ai-review-edge: var(--night-color-ai-review-edge);
+  --color-ai-banner-edge: var(--night-color-ai-banner-edge);
+  --color-ai-note-edge: var(--night-color-ai-note-edge);
+  --color-danger-edge: var(--night-color-danger-edge);
+  --color-danger-toast-edge: var(--night-color-danger-toast-edge);
+  --color-success-edge: var(--night-color-success-edge);
+  --color-raised-card: var(--night-color-raised-card);
+  --color-media-control: var(--night-color-media-control);
+  --color-label-matte: var(--night-color-label-matte);
+  --color-toast-bg: var(--night-color-toast-bg);
+  --color-label-edge: var(--night-color-label-edge);
+  --color-swatch-edge: var(--night-color-swatch-edge);
+  --color-swatch-edge-strong: var(--night-color-swatch-edge-strong);
+  --color-overlay: var(--night-color-overlay);
+  --color-media-badge: var(--night-color-media-badge);
+  --color-media-badge-ai: var(--night-color-media-badge-ai);
+  --color-media-badge-success: var(--night-color-media-badge-success);
+  --color-media-badge-danger: var(--night-color-media-badge-danger);
+  --color-weather-attribution: var(--night-color-weather-attribution);
+  --color-placeholder: var(--night-color-placeholder);
+  --color-collage-matte: var(--night-color-collage-matte);
+  --color-collage-edge: var(--night-color-collage-edge);
+  --shadow-control: var(--night-shadow-control);
+  --shadow-weather: var(--night-shadow-weather);
+  --shadow-matte-label: var(--night-shadow-matte-label);
+  --shadow-collage-cutout: var(--night-shadow-collage-cutout);
+  --bg-skeleton: var(--night-bg-skeleton);
+  --bg-temperature: var(--night-bg-temperature);
+  --bg-app-ambient: var(--night-bg-app-ambient);
+  --glass-top-bg: var(--night-glass-top-bg);
+  --glass-top-blur: var(--night-glass-top-blur);
+  --glass-nav-bg: var(--night-glass-nav-bg);
+  --glass-nav-blur: var(--night-glass-nav-blur);
+  --shadow-card: var(--night-shadow-card);
+  --shadow-nav: var(--night-shadow-nav);
+  --shadow-sheet: var(--night-shadow-sheet);
+  --shadow-dialog: var(--night-shadow-dialog);
+  --shadow-toast: var(--night-shadow-toast);
 }

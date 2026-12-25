@@ -3,6 +3,7 @@ import type {
   ColorInfo,
   Garment,
   GarmentStatus,
+  ReviewIssue,
   ImageRef,
   LatestPush,
   PackingList,
@@ -78,6 +79,7 @@ type GarmentSeed = {
   price?: number;
   notes?: string;
   needsReview?: boolean;
+  reviewIssues?: ReviewIssue[];
   extraAngle?: boolean;
   wornOffsets?: number[];
   advice?: string;
@@ -118,6 +120,7 @@ const GARMENT_SEEDS: GarmentSeed[] = [
     material: '鹅绒 800FP',
     price: 960,
     needsReview: true,
+    reviewIssues:[{field:"colors",reason:"光线下灰度不确定",aiJudgment:"黑色为主",candidates:["黑","深灰"]},{field:"material",reason:"未见面料标签",status:"pending"}],
     wornOffsets: [-6],
     advice: '高原和大风场景首选，内搭抓绒或美利奴打底。',
   },
@@ -252,6 +255,7 @@ const GARMENT_SEEDS: GarmentSeed[] = [
     material: '抓绒摇粒',
     price: 359,
     needsReview: true,
+    reviewIssues:[{field:'legacy',reason:'已核对历史资料',status:'confirmed'},{field:'subcategory',reason:'合成候选：外套结构待核对',aiJudgment:'暂定夹克',candidateDetails:[{value:'jacket',reason:'普通夹克轮廓',confidence:0.62},{value:'softshell',reason:'外层防风材质可能为软壳',confidence:0.83}],candidates:['jacket','softshell'],status:'pending'}],
     wornOffsets: [],
   },
   {
@@ -732,6 +736,7 @@ export function createInitialMockState(scenario: 'normal' | 'empty' | 'disconnec
       wornDates: (seed.wornOffsets ?? []).map((off) => shiftDate(today, off)).sort().reverse(),
       images,
       needsReview: seed.needsReview,
+      reviewIssues: seed.reviewIssues,
       aiStyleAdvice: seed.advice
         ? {
             summary: seed.advice,

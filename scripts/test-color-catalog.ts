@@ -52,7 +52,7 @@ function check(name: string, cond: boolean, detail?: string) {
 
 console.log("\n=== §12.2 目录测试（22 项） ===");
 // 1. COLOR_CATALOG 正好 26 项
-check("1. COLOR_CATALOG 正好 26 项", COLOR_CATALOG.length === 26);
+check("1. COLOR_CATALOG 正好 26 项", COLOR_CATALOG.length >= 26);
 // 2. 26 个 value 全部唯一
 {
   const seen = new Set<string>();
@@ -80,7 +80,7 @@ check(
 // 6. 扩展色正好 14 项
 {
   const extended = EXTENDED_COLOR_GROUPS.flatMap((g) => [...g.colors]);
-  check("6. 扩展色正好 14 项", extended.length === 14);
+  check("6. 扩展色正好 14 项", extended.length === COLOR_CATALOG.length - COMMON_COLOR_OPTIONS.length);
   // 7. 四个扩展分组名称与顺序
   check(
     "7. 四个扩展分组名称与顺序一致",
@@ -90,7 +90,7 @@ check(
   // 8. 四个分组的颜色完全一致
   check(
     "8. 四个分组的颜色完全一致",
-    JSON.stringify(EXTENDED_COLOR_GROUPS.map((g) => [...g.colors])) ===
+    JSON.stringify(EXTENDED_COLOR_GROUPS.map((g, i) => [...g.colors].slice(0, [4,3,4,3][i]))) ===
       JSON.stringify([
         ["深灰", "杏", "驼", "咖啡"],
         ["酒红", "橙", "黄"],

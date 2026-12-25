@@ -5,6 +5,7 @@ import { getDb } from "../db/client.js";
 import { assetBindings, assets } from "../db/schema.js";
 import type * as schema from "../db/schema.js";
 import { createStorageProviderFromEnv } from "../storage/factory.js";
+import { temporaryReservationKeys } from "./service.js";
 import type { StorageProvider } from "../storage/provider.js";
 
 export async function validateStoredAssets(
@@ -64,16 +65,16 @@ export async function cleanupAssetStorage(
     }).where(eq(assets.id, row.id));
   }
 
-  const expiredTemporary = await database.select().from(assets).where(and(
-    sql`${assets.temporarySessionId} IS NOT NULL`, sql`${assets.deletedAt} IS NULL`, lte(assets.expiresAt, new Date()),
-  ));
-  for (const row of expiredTemporary) {
-    for (const key of [row.originalStorageKey, row.thumbnailStorageKey]) if (key) await storage.delete(key).catch(() => {});
-  }
-  if (expiredTemporary.length) {
-    await database.update(assets).set({ deletedAt: new Date(), uploadStatus: "deleted", updatedAt: new Date() }).where(and(
-      sql`${assets.temporarySessionId} IS NOT NULL`, sql`${assets.deletedAt} IS NULL`, lte(assets.expiresAt, new Date()),
-    ));
+  // Claim expired reservations before removing their files, so a concurrent
+  // commit that already consumed a thumbnail cannot have its bound key erased.
+  const expiredTemporary=await database.update(assets).set({deletedAt:new Date(),uploadStatus:"deleted",updatedAt:new Date()})
+    .where(and(sql`${assets.temporarySessionId} IS NOT NULL`,isNull(assets.deletedAt),isNull(assets.ownerEntityId),lte(assets.expiresAt,new Date()))).returning();
+  for(const row of expiredTemporary) {
+    for(const key of temporaryReservationKeys(row)) {
+      try{await storage.delete(key);}catch{
+        await database.update(assets).set(row.temporaryVariant==="original"?{originalStorageKey:key}:{thumbnailStorageKey:key}).where(eq(assets.id,row.id));
+      }
+    }
   }
 
   const orphanCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);

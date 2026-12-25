@@ -15,6 +15,7 @@ import { EmailVerificationService } from "./auth/email-verification.js";
 import { type RegistrationService } from "./auth/registrations.js";
 import { registerSessionRoutes } from "./auth/session-routes.js";
 import { SessionService } from "./auth/session.js";
+import { resolveAuthMode, type WardrobeAuthMode } from "./auth/mode.js";
 import { registerWechatOpenIdAuthRoutes, WechatOpenIdAuthService } from "./auth/wechat-openid.js";
 import { registerWechatPhoneAuthRoutes, WechatPhoneAuthService } from "./auth/wechat-phone.js";
 import { registerAiIntakeRoutes } from "./ai/routes.js";
@@ -55,10 +56,12 @@ import { WeatherLocationService, type WeatherLocationServiceLike } from "./weath
 import { createQWeatherProviderFromEnv } from "./weather/qweather-provider.js";
 import { registerWeatherLocationRoutes, registerWeatherOverviewRoute } from "./weather/routes.js";
 import { WeatherOverviewService } from "./weather/overview-service.js";
+import type { AgentWeatherServiceLike } from "./agent/ui-weather.js";
 
 export type ReadinessCheck = () => Promise<{ database: "ready" }>;
 
 export interface BuildAppOptions {
+  authMode?: WardrobeAuthMode;
   readinessCheck?: ReadinessCheck;
   registrationService?: RegistrationService;
   sessionService?: SessionService;
@@ -86,10 +89,13 @@ export interface BuildAppOptions {
   recommendationActionService?: RecommendationActionService;
   weatherLocationService?: WeatherLocationServiceLike;
   weatherOverviewService?: WeatherOverviewService;
+  agentWeatherService?: AgentWeatherServiceLike;
   locationCostLimiter?: FixedWindowRateLimiter;
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
+  const authMode = options.authMode ?? resolveAuthMode();
+  const tokenOnly = authMode === "token-only";
   const readinessCheck = options.readinessCheck ?? checkDatabaseReady;
   const storageConfig = loadStorageConfig();
   const configuredStorage = Object.prototype.hasOwnProperty.call(options, "storageProvider")
@@ -120,7 +126,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     if (request.method === "OPTIONS") return reply.code(204).send();
   });
 
-  registerTestFaultInjection(app);
+  if (!tokenOnly) registerTestFaultInjection(app);
 
   app.get("/api/health", async () =>
     HealthResponseSchema.parse({
@@ -157,7 +163,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const imageCropReady = await (options.imageCropReadinessCheck ?? (async () => imageCropService.isReady()))();
     deps.imageCrop = imageCropReady ? "ready" : "unavailable";
 
-    const allReady = deps.database === "ready" && deps.storage === "ready" && jwtReady && emailReady && wechatReady && imageCropReady;
+    const allReady = deps.database === "ready" && deps.storage === "ready" && imageCropReady &&
+      (tokenOnly || (jwtReady && emailReady && wechatReady));
     if (!allReady) {
       reply.code(503);
       return ReadyResponseSchema.parse({
@@ -171,7 +178,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
     return ReadyResponseSchema.parse({
       status: "ok",
-      dependencies: { database: "ready", storage: "ready", jwt: "ready", email: "ready", wechat: "ready", imageCrop: "ready" },
+      dependencies: deps,
       serverTime,
     });
   });
@@ -184,6 +191,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       serverTime: new Date().toISOString(),
     }),
   );
+
+  if (tokenOnly) {
+    // No signup, login, password reset, session/grant management or admin HTTP.
+    // Existing agent APIs remain scoped to the logical owner bound to its token.
+    registerPersonalAgentRoutes(app, options.personalAgentGrantService ?? new PersonalAgentGrantService(undefined, { approvedOwnersOnly: true }),
+      null, options.workspaceQueryService ?? new WorkspaceQueryService(),
+      options.workspaceCommandService ?? new WorkspaceCommandService(),
+      options.assetService ?? new AssetService(storage), { manageBySession: false, weather: options.agentWeatherService });
+    app.addHook("onClose", async () => imageCropService.close());
+    app.setNotFoundHandler(async (_request, reply) => reply.code(404).send({ code: "not_found" }));
+    return app;
+  }
 
   const sharedSessionService =
     options.sessionService ?? (options.registrationService ? undefined : new SessionService());

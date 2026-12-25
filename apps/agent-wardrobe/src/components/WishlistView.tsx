@@ -19,11 +19,10 @@ import {
   type WishlistVerdict,
 } from '../contract';
 import { dataSource, invalidateAllWardrobeQueries } from '../data';
-import { formatShortDate, makeMutationId } from '../utils/helpers';
-import { COMMON_PROMPTS } from '../utils/prompts';
+import { copyText, formatShortDate, makeMutationId } from '../utils/helpers';
+import { COMMON_PROMPTS, buildWishlistOutfitImagePrompt } from '../utils/prompts';
 import { AttributeEditor } from './AttributeEditor';
 import {
-  Archive,
   ArrowLeft,
   Edit3,
   ExternalLink,
@@ -40,6 +39,7 @@ import {
   SkeletonGrid,
   SlidingSegments,
   SmartImage,
+  ImageSourceNote,
 } from './UiPrimitives';
 
 function verdictBadgeClass(verdict?: WishlistVerdict): string {
@@ -209,7 +209,7 @@ export function WishlistView({
       await invalidateAllWardrobeQueries(qc);
       setConfirmBuy(false);
       if (targetStatus === 'purchased') {
-        onToast('已转入衣橱「最近入库」', 'success');
+        onToast('已转入衣橱', 'success');
         setSelectedId(null);
       } else {
         onToast(`已移入「${getWishlistStatusLabel(targetStatus)}」`, 'info');
@@ -254,10 +254,9 @@ export function WishlistView({
         value={statusTab}
         onChange={setStatusTab}
         options={[
-          { value: 'interested', label: '种草中' },
+          { value: 'interested', label: '想买' },
           { value: 'purchased', label: '已买' },
-          { value: 'rejected', label: '不要了' },
-          { value: 'archived', label: '归档' },
+          { value: 'rejected', label: '不考虑' },
         ]}
       />
 
@@ -403,7 +402,6 @@ export function WishlistView({
             draft={draft}
             onChange={setDraft}
             includeGarmentOnly={false}
-            locations={[]}
             errorText={formError}
             disabled={pendingAction !== null}
           />
@@ -415,6 +413,7 @@ export function WishlistView({
                   {VERDICT_LABELS[item.assessment?.verdict ?? 'unknown']}
                 </span>
               </SmartImage>
+              <ImageSourceNote image={item.images[0]} />
             </div>
 
             <div className="stack">
@@ -488,8 +487,9 @@ export function WishlistView({
                 {item.assessment.suggestedOutfits.length > 0 ? (
                   <div className="stack-sm">
                     <span style={{ fontSize: 13, fontWeight: 600 }}>推荐搭配方案</span>
-                    {item.assessment.suggestedOutfits.map((so) => (
-                      <div key={so.title} className="card-compact" style={{ background: 'var(--color-mist)' }}>
+                    {item.assessment.suggestedOutfits.map((so) => {
+                      const previewPrompt=item.status!=='purchased'&&item.status!=='archived'?buildWishlistOutfitImagePrompt(item,so,garmentMap):null;
+                      return <div key={so.title} className="card-compact" style={{ background: 'var(--color-mist)' }}>
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{so.title}</div>
                         <div className="muted-note" style={{ marginBottom: 8 }}>{so.reason}</div>
                         <div className="combo-thumbs four">
@@ -508,8 +508,9 @@ export function WishlistView({
                             );
                           })}
                         </div>
+                        {previewPrompt?<button type="button" className="tap-link" style={{display:'inline-flex',marginTop:8}} onClick={async()=>{const ok=await copyText(previewPrompt);onToast(ok?'已复制穿搭生图指令，回 AI 对话粘贴即可':'复制失败，请在 AI 对话中说明这套搭配',ok?'success':'warn');}}>复制穿搭生图指令</button>:null}
                       </div>
-                    ))}
+                    })}
                   </div>
                 ) : null}
               </section>
@@ -541,6 +542,7 @@ export function WishlistView({
                     <ColorBadges colors={item.colors} showMode />
                   </span>
                 </div>
+                {item.productColorName || item.productColorCode ? <div className="detail-kv"><span className="detail-kv-k">商品官方颜色</span><span className="detail-kv-v">{[item.productColorName,item.productColorCode].filter(Boolean).join(" · ")}</span></div> : null}
                 <div className="detail-kv">
                   <span className="detail-kv-k">季节</span>
                   <span className="detail-kv-v">
@@ -568,7 +570,7 @@ export function WishlistView({
               </div>
             </section>
 
-            {item.status !== 'purchased' ? (
+            {item.status !== 'purchased' && item.status !== 'archived' ? (
               <div className="stack-sm">
                 <button
                   type="button"
@@ -587,18 +589,9 @@ export function WishlistView({
                     disabled={pendingAction !== null || item.status === 'rejected'}
                     onClick={() => void handleSetStatus('rejected')}
                   >
-                    <span>不要了</span>
+                    <span>不考虑</span>
                   </button>
-                  <button
-                    type="button"
-                    className="btn btn-secondary"
-                    style={{ flex: 1 }}
-                    disabled={pendingAction !== null || item.status === 'archived'}
-                    onClick={() => void handleSetStatus('archived')}
-                  >
-                    <Archive size={15} />
-                    <span>归档</span>
-                  </button>
+                  {item.status==='rejected'&&<button type="button" className="btn btn-secondary" style={{flex:1}} disabled={pendingAction!==null} onClick={()=>void handleSetStatus('interested')}>恢复想买</button>}
                 </div>
               </div>
             ) : item.convertedGarmentId ? (

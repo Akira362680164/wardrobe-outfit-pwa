@@ -27,7 +27,7 @@ export function registerRequestTraceMiddleware(app: FastifyInstance): void {
     if (route === "/api/health" || route === "/api/ready" || route === "/api/version") return;
 
     const requestId = request.headers["x-wardrobe-request-id"] as string | undefined;
-    if (!requestId) return;
+    if (!requestId || /wdr_(?:muse|dot|personal)_[A-Za-z0-9_-]{30,}/.test(requestId)) return;
 
     const durationMs = Date.now() - startMs;
     const secretKey = process.env.DIAGNOSTIC_HASH_SECRET ?? process.env.DIAGNOSTIC_READER_TOKEN_HASH ?? "diagnostic-local-hash";

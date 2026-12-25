@@ -177,7 +177,22 @@ export class WorkspaceCommandService {
       }
       const now = new Date();
       const revision = row.revision + 1;
-      const payload = await canonicalWorkspacePayload(tx, input.resource, input.userId, input.command.payload);
+      // Legacy app/agent full-object updates may not know the newly optional
+      // measurements field. Omission means preserve; explicit null means clear.
+      // Do this under the same existing owner/revision transaction.
+      const previous=asRecord(row.payload);
+      let rawPayload=input.resource==="garments" &&
+        !Object.prototype.hasOwnProperty.call(input.command.payload,"measurements") &&
+        Object.prototype.hasOwnProperty.call(previous,"measurements")
+        ? {...input.command.payload,measurements:previous.measurements}
+        : input.command.payload;
+      // Older full-object clients omit review metadata. A normal attribute
+      // edit cannot erase an outstanding issue or its earlier decision trail.
+      if(input.resource==="garments"&&!Object.hasOwn(rawPayload,"reviewIssues")){
+        if(Object.hasOwn(previous,"reviewIssues"))rawPayload={...rawPayload,reviewIssues:previous.reviewIssues,needsReview:previous.needsReview};
+        else if(previous.needsReview===true)rawPayload={...rawPayload,needsReview:true};
+      }
+      const payload = await canonicalWorkspacePayload(tx, input.resource, input.userId, rawPayload);
       await tx.update(table).set({ revision, originDeviceId: input.deviceId, payload, ...specialColumns(input.resource, payload), updatedAt: now })
         .where(and(eq(table.id, input.entityId), eq(table.userId, input.userId), eq(table.revision, row.revision), isNull(table.deletedAt)));
       await applyAssetMutations(tx, {
@@ -238,17 +253,23 @@ export class WorkspaceCommandService {
   async setOutfitPlanPrimary(input: { entityId: string; command: WorkspaceStateCommand; userId: string; deviceId: string; requestId?: string }): Promise<WorkspaceCommandResponse> {
     return this.runMutation({ ...input, resource: "outfit-plans", operation: "update" }, async (tx) => {
       const planTable = WORKSPACE_RESOURCES["outfit-plans"].table as AnyPgTable & Record<string, any>;
+      // Determine the lock key, then check the target's revision again inside
+      // the day lock: a different plan promotion may also update this row.
+      const hint = await ownedActiveRow(tx, planTable, input.entityId, input.userId);
+      const dateKey = planDateFromRow(hint);
+      if (!dateKey) throw new WorkspaceApiError(400, "invalid_request", "穿搭计划缺少日期");
+      await lockOutfitPlanDates(tx, input.userId, [dateKey]);
       const target = await ownedActiveRow(tx, planTable, input.entityId, input.userId);
       assertRevision(target.revision, input.command.expectedRevision, target);
       const targetPayload = asRecord(target.payload);
-      if (targetPayload.status !== "planned") throw new WorkspaceApiError(409, "conflict", "只有计划中的穿搭才能设为当天主展示");
-      const dateKey = String(targetPayload.date ?? "");
-      if (!dateKey) throw new WorkspaceApiError(400, "invalid_request", "穿搭计划缺少日期");
-
-      // 同一天的主展示是跨实体约束，按用户和日期加事务锁，避免并发请求留下两个主展示。
-      await lockOutfitPlanDates(tx, input.userId, [dateKey]);
-      const plans = await tx.select().from(planTable).where(and(eq(planTable.userId, input.userId), isNull(planTable.deletedAt))) as any[];
-      const sameDay = plans.filter((row) => String(asRecord(row.payload).date ?? "") === dateKey);
+      if (targetPayload.status !== "planned" || planDateFromRow(target) !== dateKey) {
+        throw new WorkspaceApiError(409, "conflict", "只有当天计划中的穿搭才能设为主展示");
+      }
+      const plans = await tx.select().from(planTable).where(and(eq(planTable.userId, input.userId),
+        eq(planTable.planDate, dateKey), isNull(planTable.deletedAt))) as any[];
+      // PostgreSQL checks the primary-per-day index after each update. Release
+      // the old primary before granting the new one, regardless of scan order.
+      const sameDay = [...plans.filter(row => row.id !== target.id), target];
       const now = new Date();
       let targetRevision = target.revision;
       let targetPayloadAfter = targetPayload;
@@ -285,8 +306,10 @@ export class WorkspaceCommandService {
       const now = new Date();
       const garmentId = randomUUID();
       const legacyItemId = stableNumericId(garmentId);
+      const wishPayload=asRecord(row.payload);
+      const {measurements: _speculativeWishMeasurements,...verifiedWishlistFields}=wishPayload;
       const payload = normalizeGarmentPayload({
-        ...asRecord(row.payload), ...sanitizePayload(input.command.payload), sourceWishlistId: input.entityId,
+        ...verifiedWishlistFields, ...sanitizePayload(input.command.payload), sourceWishlistId: input.entityId,
         legacyItemId, locationId: input.command.locationId, status: "active", wornDates: [],
         createdAt: now.toISOString(), updatedAt: now.toISOString(),
       });
@@ -567,6 +590,13 @@ async function cancelGarmentWearTransaction(
   };
 }
 
+/** New agent outfits store owner garment UUIDs. Legacy imported outfits
+ * retain their numeric itemIds and continue to match the old way. */
+function outfitContainsGarment(payload: Record<string,unknown>, garment: {id:string;payload:unknown}): boolean {
+  if(Array.isArray(payload.garmentIds))return payload.garmentIds.includes(garment.id);
+  return numberList(payload.legacyItemIds ?? payload.itemIds).includes(Number(asRecord(garment.payload).legacyItemId));
+}
+
 async function markOutfitWearTransaction(
   tx: Tx,
   input: { entityId: string; command: WorkspaceDeleteCommand & { wornAt: string }; userId: string; deviceId: string },
@@ -582,7 +612,6 @@ async function markOutfitWearTransaction(
   await lockOutfitPlanDates(tx, input.userId, [dateKey]);
   const outfitPayload = asRecord(outfit.payload);
   const canonicalOutfitId = input.entityId;
-  const itemIds = numberList(outfitPayload.legacyItemIds ?? outfitPayload.itemIds);
 
   const nextOutfitPayload = { ...outfitPayload, wornDates: addDate(outfitPayload.wornDates, dateKey), updatedAt: now.toISOString() };
   const outfitRevision = outfit.revision + 1;
@@ -590,7 +619,9 @@ async function markOutfitWearTransaction(
   await appendChange(tx, input.userId, "outfit", input.entityId, "update", outfitRevision, nextOutfitPayload);
 
   const garments = await tx.select().from(garmentTable).where(and(eq(garmentTable.userId, input.userId), isNull(garmentTable.deletedAt))) as any[];
-  const wornGarments = garments.filter((row) => itemIds.includes(Number(asRecord(row.payload).legacyItemId)));
+  const wornGarments = garments.filter(row=>outfitContainsGarment(outfitPayload,row));
+  if(Array.isArray(outfitPayload.garmentIds)&&wornGarments.length!==new Set(outfitPayload.garmentIds).size)
+    throw new WorkspaceApiError(409,"conflict","套装关联衣物已变化，请刷新");
   for (const garment of wornGarments) {
     const payload = asRecord(garment.payload);
     const nextPayload = normalizeGarmentPayload({ ...payload, wornDates: addDate(payload.wornDates, dateKey), updatedAt: now.toISOString() });
@@ -673,7 +704,6 @@ async function cancelOutfitWearTransaction(
   const now = new Date();
   const outfitPayload = asRecord(outfit.payload);
   const canonicalOutfitId = input.entityId;
-  const itemIds = numberList(outfitPayload.legacyItemIds ?? outfitPayload.itemIds);
 
   const plans = await tx.select().from(planTable).where(and(eq(planTable.userId, input.userId), isNull(planTable.deletedAt))) as any[];
   const sameDay = plans.filter((row) => String(asRecord(row.payload).date ?? "") === dateKey);
@@ -700,9 +730,11 @@ async function cancelOutfitWearTransaction(
   const otherWorn = sameDay.filter((row) => !cancelledPlans.some((cancelled) => cancelled.id === row.id) && asRecord(row.payload).status === "worn");
   const otherOutfitIds = otherWorn.map((row) => String(asRecord(row.payload).actualOutfitId ?? asRecord(row.payload).outfitId ?? ""));
   const allOutfits = await tx.select().from(outfitTable).where(and(eq(outfitTable.userId, input.userId), isNull(outfitTable.deletedAt))) as any[];
-  const otherWornItemIds = new Set(allOutfits
-    .filter((row) => otherOutfitIds.includes(row.id))
-    .flatMap((row) => numberList(asRecord(row.payload).legacyItemIds ?? asRecord(row.payload).itemIds)));
+  const otherOutfits=allOutfits.filter(row=>otherOutfitIds.includes(row.id));
+  const otherDirectGarmentIds=new Set(otherWorn.flatMap(row=>{
+    const p=asRecord(row.payload);
+    return stringList(p.actualGarmentIds??p.garmentIds);
+  }));
 
   const nextOutfitPayload = { ...outfitPayload, wornDates: removeDate(outfitPayload.wornDates, dateKey), updatedAt: now.toISOString() };
   const outfitRevision = outfit.revision + 1;
@@ -712,8 +744,8 @@ async function cancelOutfitWearTransaction(
   const garments = await tx.select().from(garmentTable).where(and(eq(garmentTable.userId, input.userId), isNull(garmentTable.deletedAt))) as any[];
   for (const garment of garments) {
     const payload = asRecord(garment.payload);
-    const legacyItemId = Number(payload.legacyItemId);
-    if (!itemIds.includes(legacyItemId) || otherWornItemIds.has(legacyItemId)) continue;
+    if (!outfitContainsGarment(outfitPayload,garment) || otherDirectGarmentIds.has(garment.id) ||
+        otherOutfits.some(o=>outfitContainsGarment(asRecord(o.payload),garment))) continue;
     const nextPayload = normalizeGarmentPayload({ ...payload, wornDates: removeDate(payload.wornDates, dateKey), updatedAt: now.toISOString() });
     await tx.update(garmentTable).set({ revision: garment.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, updatedAt: now }).where(eq(garmentTable.id, garment.id));
     await appendChange(tx, input.userId, "garment", garment.id, "update", garment.revision + 1, nextPayload);

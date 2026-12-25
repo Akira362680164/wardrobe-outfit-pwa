@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, isNotNull } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { personalAgentGrants, personalAgentMutations, users } from "../db/schema.js";
 import type * as schema from "../db/schema.js";
+import { runUiMutation, authorizeInTransaction } from "./ui-transaction.js";
 import { getDb } from "../db/client.js";
 import { generateOpaqueToken, hashToken } from "../security/token-hash.js";
 
+export type AgentClient = "muse" | "dot" | "personal";
 export type AgentScope = "wardrobe:read" | "wardrobe:write" | "images:read";
 export type PersonalAgentGrant = {
   id: string;
@@ -16,9 +18,12 @@ export type PersonalAgentGrant = {
 };
 
 export class PersonalAgentGrantService {
-  constructor(private readonly injectedDb?: NodePgDatabase<typeof schema>) {}
+  constructor(
+    private readonly injectedDb?: NodePgDatabase<typeof schema>,
+    private readonly options: { approvedOwnersOnly?: boolean } = {},
+  ) {}
 
-  async create(input: { userId: string; client: "muse"; label: string; scopes: AgentScope[] }) {
+  async create(input: { userId: string; client: AgentClient; label: string; scopes: AgentScope[] }) {
     const token = `wdr_${input.client}_${generateOpaqueToken(32)}`;
     const id = randomUUID();
     const [row] = await this.db().insert(personalAgentGrants).values({
@@ -45,17 +50,18 @@ export class PersonalAgentGrantService {
   }
 
   async authenticate(authorization: string | undefined): Promise<PersonalAgentGrant | null> {
-    const match = typeof authorization === "string" ? /^Bearer (wdr_muse_[A-Za-z0-9_-]{30,})$/.exec(authorization) : null;
-    if (!match) return null;
+    const match = typeof authorization === "string" ? /^Bearer (wdr_(muse|dot|personal)_[A-Za-z0-9_-]{30,256})$/.exec(authorization) : null;
+    if (!match || (this.options.approvedOwnersOnly && match[2] !== "personal")) return null;
     const [row] = await this.db().select({
       id: personalAgentGrants.id, userId: personalAgentGrants.userId,
       client: personalAgentGrants.client, label: personalAgentGrants.label,
       scopes: personalAgentGrants.scopes,
     }).from(personalAgentGrants).innerJoin(users, eq(users.id, personalAgentGrants.userId)).where(and(
       eq(personalAgentGrants.tokenHash, hashToken(match[1])),
-      eq(personalAgentGrants.client, "muse"),
+      eq(personalAgentGrants.client, match[2]!),
       isNull(personalAgentGrants.revokedAt),
       isNull(users.disabledAt),
+      this.options.approvedOwnersOnly ? isNotNull(users.agentOwnerKey) : undefined,
     )).limit(1);
     if (!row) return null;
     void this.db().update(personalAgentGrants).set({ lastUsedAt: new Date() }).where(eq(personalAgentGrants.id, row.id)).catch(() => {});
@@ -71,6 +77,7 @@ export class PersonalAgentGrantService {
         eq(personalAgentGrants.userId, userId),
         isNull(personalAgentGrants.revokedAt),
         isNull(users.disabledAt),
+        this.options.approvedOwnersOnly ? and(isNotNull(users.agentOwnerKey), eq(personalAgentGrants.client, "personal")) : undefined,
       )).limit(1);
     return Boolean(row && scopes.every((scope) => row.scopes.includes(scope)));
   }
@@ -86,6 +93,17 @@ export class PersonalAgentGrantService {
         eq(personalAgentMutations.clientMutationId, input.clientMutationId),
       )).limit(1);
     return row?.requestHash === input.requestHash;
+  }
+
+  async uiRead<T>(identity: Pick<PersonalAgentGrant, "id" | "userId">,
+    read: (db: NodePgDatabase<typeof schema>, scopes: string[]) => Promise<T>) {
+    return this.db().transaction(async tx => read(tx, await authorizeInTransaction(tx, identity, false)),
+      { isolationLevel: "repeatable read", accessMode: "read only" });
+  }
+
+  async uiWrite(identity: PersonalAgentGrant, action: string, args: Record<string, unknown>, clientId: string,
+    apply: Parameters<typeof runUiMutation>[5],requireImages=false) {
+    return runUiMutation(this.db(), identity, action, args, clientId, apply,requireImages);
   }
 
   private db(): NodePgDatabase<typeof schema> { return this.injectedDb ?? getDb(); }

@@ -12,9 +12,12 @@ import {
   type PutLocationProfileCommand,
   type UserLocationProfile,
   type WeatherLocationCandidate,
+  type WeatherLocationRef,
+  WeatherLocationRefSchema,
 } from "@wardrobe/cloud-contracts";
 import { getPostgresPool } from "../db/client.js";
 import type { QWeatherProviderLike } from "./qweather-provider.js";
+import { WorkspaceApiError } from "../workspace/errors.js";
 
 export class LocationMutationConflictError extends Error {
   readonly statusCode = 409;
@@ -24,11 +27,19 @@ export class LocationUnavailableError extends Error {
   readonly statusCode = 503; readonly code = "weather_unavailable"; constructor() { super("weather_unavailable"); }
 }
 
+export interface ExactDateOverrideState {
+  date:string;location:WeatherLocationRef|null;revision:number;updatedAt:string|null;
+}
+export interface ExactDateOverrideCommand {
+  date:string;locationId:string|null;expectedRevision:number;clientMutationId:string;
+}
 export interface WeatherLocationServiceLike {
   getProfile(userId: string): Promise<UserLocationProfile | { homeCity: null; revision: 0; updatedAt: null }>;
   putProfile(userId: string, command: PutLocationProfileCommand): Promise<UserLocationProfile>;
   deleteProfile(userId: string, command: DeleteLocationProfileCommand): Promise<UserLocationProfile>;
   getOverride(userId: string): Promise<LocationDateOverrideState>;
+  getDateOverrides?(userId:string,dates:string[]):Promise<ExactDateOverrideState[]>;
+  setDateOverride?(userId:string,command:ExactDateOverrideCommand):Promise<ExactDateOverrideState>;
   putOverride(userId: string, command: PutLocationOverrideCommand): Promise<LocationDateOverrideState>;
   deleteOverride(userId: string, command: DeleteLocationOverrideCommand): Promise<LocationDateOverrideState>;
   search(userId: string, query: string): Promise<{ candidates: WeatherLocationCandidate[] }>;
@@ -42,7 +53,8 @@ interface GeoProvider {
 }
 
 export class WeatherLocationService implements WeatherLocationServiceLike {
-  constructor(private readonly pool: Pool | undefined, private readonly provider: GeoProvider, private readonly clock: () => Date = () => new Date()) {}
+  constructor(private readonly pool: Pool | undefined, private readonly provider: GeoProvider, private readonly clock: () => Date = () => new Date(),
+    private readonly agentGrantId?: string) {}
 
   async getProfile(userId: string) {
     const row = (await this.database().query("select * from user_location_profiles where user_id=$1 and is_current=true", [userId])).rows[0];
@@ -50,28 +62,67 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
   }
   async putProfile(userId: string, command: PutLocationProfileCommand) {
     const fingerprint = digest({ operation: "put", ...command });
-    const replay = await this.findProfileMutation(userId, command.clientMutationId, fingerprint); if (replay) return replay;
-    const location = await this.provider.getLocationById(command.locationId);
+    const replay = await this.findProfileMutation(userId, command.clientMutationId, fingerprint); if (replay && !this.agentGrantId) return replay;
+    const location = replay ? null : await this.provider.getLocationById(command.locationId);
     return this.mutateProfile(userId, command, fingerprint, location);
   }
   async deleteProfile(userId: string, command: DeleteLocationProfileCommand) {
     const fingerprint = digest({ operation: "delete", ...command });
-    const replay = await this.findProfileMutation(userId, command.clientMutationId, fingerprint); if (replay) return replay;
+    const replay = await this.findProfileMutation(userId, command.clientMutationId, fingerprint); if (replay && !this.agentGrantId) return replay;
     return this.mutateProfile(userId, command, fingerprint, null);
   }
   async getOverride(userId: string) {
     const row = (await this.database().query("select * from location_date_overrides where user_id=$1 and is_current=true", [userId])).rows[0];
     return row ? overrideState(row) : { override: null, revision: 0, updatedAt: null };
   }
+  async getDateOverrides(userId:string,dates:string[]):Promise<ExactDateOverrideState[]> {
+    const rows=(await this.database().query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and is_current=true and target_date=any($2::date[])",[userId,dates])).rows;
+    const byDate=new Map(rows.map(row=>[row.target_date,exactState(row)]));
+    return dates.map(date=>byDate.get(date)??{date,location:null,revision:0,updatedAt:null});
+  }
+  async setDateOverride(userId:string,command:ExactDateOverrideCommand):Promise<ExactDateOverrideState> {
+    if(!this.agentGrantId)throw new WorkspaceApiError(403,"auth","没有精确日期天气设置权限");
+    // The owner-scoped grant and mutation lock are checked before replay,
+    // revision check or paid city lookup. The lock spans dates so concurrent
+    // reuse of one UUID cannot create inconsistent per-date receipts.
+    const fingerprint=digest({operation:"date_override",date:command.date,locationId:command.locationId,expectedRevision:command.expectedRevision,clientMutationId:command.clientMutationId});
+    const client=await this.database().connect();
+    try {
+      await client.query("begin");
+      const authorized=await client.query(`select g.id from personal_agent_grants g join users u on u.id=g.user_id
+        where g.id=$1 and g.user_id=$2 and g.client='personal' and g.revoked_at is null and u.disabled_at is null
+        and u.agent_owner_key is not null and g.scopes @> array['wardrobe:read','wardrobe:write']::text[] for share of g,u`,[this.agentGrantId,userId]);
+      if(!authorized.rows.length)throw new WorkspaceApiError(403,"auth","没有天气城市设置权限");
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))",[`location-exact-date:${userId}`]);
+      const replay=(await client.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and client_mutation_id=$2",[userId,command.clientMutationId])).rows[0];
+      if(replay){
+        if(replay.mutation_fingerprint!==fingerprint)throw new LocationMutationConflictError("mutation_conflict");
+        await client.query("commit");return exactState(replay);
+      }
+      const previous=(await client.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and target_date=$2 and is_current=true",[userId,command.date])).rows[0];
+      const revision=Number(previous?.revision??0);
+      if(revision!==command.expectedRevision)throw new LocationMutationConflictError("revision_conflict",{date:command.date,revision});
+      const loc=command.locationId===null?null:await this.provider.getLocationById(command.locationId);
+      const now=this.clock();
+      if(previous)await client.query("update weather_exact_date_overrides set is_current=false,superseded_at=$2,updated_at=$2 where id=$1",[previous.id,now]);
+      const row=(await client.query(`insert into weather_exact_date_overrides (user_id,target_date,location_id,display_name,timezone,centroid_latitude,centroid_longitude,revision,client_mutation_id,mutation_fingerprint,created_at,updated_at)
+        values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$11) returning *,target_date::text as target_date`,
+        [userId,command.date,loc?.locationId??null,loc?.displayName??null,loc?.timezone??null,loc?.centroidLatitude??null,loc?.centroidLongitude??null,revision+1,command.clientMutationId,fingerprint,now])).rows[0]!;
+      const output=exactState(row);await client.query("commit");return output;
+    }catch(error){await client.query("rollback").catch(()=>{});throw error;}finally{client.release();}
+  }
   async putOverride(userId: string, command: PutLocationOverrideCommand) {
-    const fingerprint = digest({ operation: "put", ...command });
-    const replay = await this.findOverrideMutation(userId, command.clientMutationId, fingerprint); if (replay !== undefined) return replay;
-    const location = await this.provider.getLocationById(command.locationId);
-    return this.mutateOverride(userId, command, fingerprint, location);
+    // Legacy device confirmation and explicitly selected conversational city
+    // are distinct. Both are temporary today/tomorrow, never a GPS inference.
+    const source = this.agentGrantId ? "manual_city" : "device_location";
+    const fingerprint = digest({ operation: "put", ...command, ...(this.agentGrantId ? { source } : {}) });
+    const replay = await this.findOverrideMutation(userId, command.clientMutationId, fingerprint); if (replay !== undefined && !this.agentGrantId) return replay;
+    const location = replay !== undefined ? null : await this.provider.getLocationById(command.locationId);
+    return this.mutateOverride(userId, command, fingerprint, location, source);
   }
   async deleteOverride(userId: string, command: DeleteLocationOverrideCommand) {
     const fingerprint = digest({ operation: "delete", ...command });
-    const replay = await this.findOverrideMutation(userId, command.clientMutationId, fingerprint); if (replay !== undefined) return replay;
+    const replay = await this.findOverrideMutation(userId, command.clientMutationId, fingerprint); if (replay !== undefined && !this.agentGrantId) return replay;
     return this.mutateOverride(userId, command, fingerprint, null);
   }
   async search(_userId: string, query: string) { return WeatherLocationCandidatesResponseSchema.parse({ candidates: await this.provider.searchLocations(query) }); }
@@ -91,10 +142,10 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
       return profile(row);
     });
   }
-  private async mutateOverride(userId: string, command: PutLocationOverrideCommand | DeleteLocationOverrideCommand, fingerprint: string, location: WeatherLocationCandidate | null) {
+  private async mutateOverride(userId: string, command: PutLocationOverrideCommand | DeleteLocationOverrideCommand, fingerprint: string, location: WeatherLocationCandidate | null, source: "device_location" | "manual_city" = "device_location") {
     return this.transaction("override", userId, command.expectedRevision, command.clientMutationId, fingerprint, async (client, revision, now) => {
       const today = localDate(now, "Asia/Shanghai"); const tomorrow = addDate(today, 1);
-      const row = (await client.query(`insert into location_date_overrides (user_id,location_id,display_name,timezone,centroid_latitude,centroid_longitude,effective_from,effective_through,source,confirmed_at,revision,client_mutation_id,mutation_fingerprint,created_at,updated_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14) returning *`, [userId, location?.locationId ?? null, location?.displayName ?? null, location?.timezone ?? null, location?.centroidLatitude ?? null, location?.centroidLongitude ?? null, location ? today : null, location ? tomorrow : null, location ? "device_location" : null, location ? now : null, revision, command.clientMutationId, fingerprint, now])).rows[0]!;
+      const row = (await client.query(`insert into location_date_overrides (user_id,location_id,display_name,timezone,centroid_latitude,centroid_longitude,effective_from,effective_through,source,confirmed_at,revision,client_mutation_id,mutation_fingerprint,created_at,updated_at) values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14) returning *`, [userId, location?.locationId ?? null, location?.displayName ?? null, location?.timezone ?? null, location?.centroidLatitude ?? null, location?.centroidLongitude ?? null, location ? today : null, location ? tomorrow : null, location ? source : null, location ? now : null, revision, command.clientMutationId, fingerprint, now])).rows[0]!;
       return overrideState(row);
     });
   }
@@ -102,7 +153,17 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
     const table = kind === "profile" ? "user_location_profiles" : "location_date_overrides";
     const client = await this.database().connect();
     try {
-      await client.query("begin"); await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [`location-${kind}:${userId}`]);
+      await client.query("begin");
+      if (this.agentGrantId) {
+        // Verify the specific active personal grant again inside the mutation
+        // transaction, before replay or write. A concurrent revoke cannot race.
+        const authorized = await client.query(`select g.id from personal_agent_grants g join users u on u.id=g.user_id
+          where g.id=$1 and g.user_id=$2 and g.client='personal' and g.revoked_at is null and u.disabled_at is null
+          and u.agent_owner_key is not null and g.scopes @> array['wardrobe:read','wardrobe:write']::text[]
+          for share of g,u`, [this.agentGrantId, userId]);
+        if (!authorized.rows.length) throw new WorkspaceApiError(403,"auth","没有天气城市设置权限");
+      }
+      await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [`location-${kind}:${userId}`]);
       const replay = (await client.query(`select * from ${table} where user_id=$1 and client_mutation_id=$2`, [userId, mutationId])).rows[0];
       if (replay) {
         if (replay.mutation_fingerprint !== fingerprint) throw new LocationMutationConflictError("mutation_conflict");
@@ -123,6 +184,9 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
 function location(row: QueryResultRow) { return { locationId: row.location_id, displayName: row.display_name, timezone: row.timezone, ...(row.centroid_latitude === null ? {} : { centroidLatitude: row.centroid_latitude }), ...(row.centroid_longitude === null ? {} : { centroidLongitude: row.centroid_longitude }) }; }
 function profile(row: QueryResultRow) { return UserLocationProfileSchema.parse({ homeCity: row.location_id ? location(row) : null, revision: row.revision, updatedAt: row.created_at.toISOString() }); }
 function override(row: QueryResultRow) { return LocationDateOverrideSchema.parse({ id: row.id, location: location(row), effectiveFrom: dateValue(row.effective_from), effectiveThrough: dateValue(row.effective_through), source: row.source, confirmedAt: row.confirmed_at.toISOString(), revision: row.revision }); }
+function exactState(row:QueryResultRow):ExactDateOverrideState {
+  return {date:dateValue(row.target_date),location:row.location_id?WeatherLocationRefSchema.parse(location(row)):null,revision:row.revision,updatedAt:row.created_at.toISOString()};
+}
 function overrideState(row: QueryResultRow): LocationDateOverrideState { return { override: row.location_id ? override(row) : null, revision: row.revision, updatedAt: row.created_at.toISOString() }; }
 function dateValue(value: string | Date) { return typeof value === "string" ? value : localDate(value, "Asia/Shanghai"); }
 function digest(value: unknown) { return createHash("sha256").update(JSON.stringify(value)).digest("hex"); }
@@ -132,7 +196,7 @@ function addDate(value: string, days: number) { const date = new Date(`${value}T
 
 export function unavailableLocationService(): WeatherLocationServiceLike {
   const fail = async () => { throw new LocationUnavailableError(); };
-  return { getProfile: fail, putProfile: fail, deleteProfile: fail, getOverride: fail, putOverride: fail, deleteOverride: fail, search: fail, resolveDevice: fail } as WeatherLocationServiceLike;
+  return { getProfile: fail, putProfile: fail, deleteProfile: fail, getOverride: fail, getDateOverrides: fail, setDateOverride: fail, putOverride: fail, deleteOverride: fail, search: fail, resolveDevice: fail } as WeatherLocationServiceLike;
 }
 
 export function providerAsGeo(provider: QWeatherProviderLike): GeoProvider { return provider; }

@@ -101,12 +101,25 @@ export class AssetService {
     } catch (error) { throw mapStorageError(error); }
     const now = new Date();
     const metadata = { storageKey, sha256: expected.sha256, mimeType: expected.mimeType, sizeBytes: expected.sizeBytes, width: expected.width, height: expected.height, completedAt: now.toISOString(), status: "uploaded" };
-    await this.database().update(assets).set({
-      uploadStatus: "uploaded", sha256: String(expected.sha256), mimeType: input.mimeType, sizeBytes: Number(expected.sizeBytes),
-      width: typeof expected.width === "number" ? expected.width : null, height: typeof expected.height === "number" ? expected.height : null,
-      originalStorageKey: variant === "original" ? storageKey : null, thumbnailStorageKey: variant === "thumbnail" ? storageKey : null,
-      payload: mergeUploadPayload(row.payload, variant, metadata), updatedAt: now,
-    }).where(eq(assets.id, row.id));
+    try {
+      const changed=await this.database().update(assets).set({
+        uploadStatus: "uploaded", sha256: String(expected.sha256), mimeType: input.mimeType, sizeBytes: Number(expected.sizeBytes),
+        width: typeof expected.width === "number" ? expected.width : null, height: typeof expected.height === "number" ? expected.height : null,
+        originalStorageKey: variant === "original" ? storageKey : null, thumbnailStorageKey: variant === "thumbnail" ? storageKey : null,
+        payload: mergeUploadPayload(row.payload, variant, metadata), updatedAt: now,
+      }).where(and(eq(assets.id,row.id),eq(assets.userId,input.userId),eq(assets.temporarySessionId,input.sessionId),isNull(assets.deletedAt))).returning({id:assets.id});
+      if(!changed.length)throw new AssetApiError(409,"asset_session_changed","临时图片会话已变化");
+    } catch(error) {
+      // Only remove this reservation's file when DB state definitively shows
+      // it is not published. On ambiguous DB failures the temporary row's
+      // expected slot lets the expiry sweep recover it safely.
+      try {
+        const [current]=await this.database().select().from(assets).where(eq(assets.id,row.id)).limit(1);
+        if(current?.temporarySessionId===input.sessionId && (current.deletedAt || current.uploadStatus!=="uploaded") &&
+           !current.originalStorageKey&&!current.thumbnailStorageKey)await this.storage.delete(storageKey).catch(()=>{});
+      }catch{}
+      throw error;
+    }
     return TemporaryAssetUploadResponseSchema.parse({
       status: "uploaded", asset: { ...expected, assetId: row.id, uploadStatus: "uploaded" },
       ...(input.requestId ? { requestId: input.requestId } : {}),
@@ -114,11 +127,23 @@ export class AssetService {
   }
 
   async abandonTemporarySession(input: { sessionId: string; userId: string; requestId?: string }) {
-    const rows = await this.database().select().from(assets).where(and(eq(assets.userId, input.userId), eq(assets.temporarySessionId, input.sessionId), isNull(assets.ownerEntityId), isNull(assets.deletedAt)));
-    if (!rows.length) throw new AssetApiError(404, "asset_session_not_found", "临时图片会话不存在");
     const now = new Date();
-    await this.database().update(assets).set({ deletedAt: now, uploadStatus: "deleted", updatedAt: now }).where(and(eq(assets.userId, input.userId), eq(assets.temporarySessionId, input.sessionId), isNull(assets.ownerEntityId)));
-    await Promise.all(rows.flatMap((row) => [row.originalStorageKey, row.thumbnailStorageKey]).filter((key): key is string => Boolean(key)).map((key) => this.storage.delete(key).catch(() => {})));
+    // Claim only still-unbound, live temporary rows. Consumed thumbnail rows
+    // have deletedAt set and keys cleared; never reconstruct their file names.
+    const rows=await this.database().update(assets).set({deletedAt:now,uploadStatus:"deleted",updatedAt:now})
+      .where(and(eq(assets.userId,input.userId),eq(assets.temporarySessionId,input.sessionId),isNull(assets.ownerEntityId),isNull(assets.deletedAt)))
+      .returning();
+    if(!rows.length)throw new AssetApiError(404,"asset_session_not_found","临时图片会话不存在");
+    for(const row of rows) {
+      const keys=temporaryReservationKeys(row);
+      for(const key of keys) {
+        try{await this.storage.delete(key);}catch{
+          // Retain a reference for the existing deleted-row retry sweep.
+          await this.database().update(assets).set(row.temporaryVariant==="original"?{originalStorageKey:key}:{thumbnailStorageKey:key})
+            .where(and(eq(assets.id,row.id),eq(assets.temporarySessionId,input.sessionId))).catch(()=>{});
+        }
+      }
+    }
     return { status: "abandoned" as const, sessionId: input.sessionId, ...(input.requestId ? { requestId: input.requestId } : {}) };
   }
 
@@ -377,6 +402,19 @@ export class AssetService {
 
 export function buildAssetStorageKey(userId: string, assetId: string, variant: AssetVariant, sha256: string, mimeType: string): string {
   return `users/${userId}/assets/${assetId}/${variant}-${sha256.slice(0, 16)}.${extensionForMimeType(mimeType)}`;
+}
+
+/** Recover the exact file key reserved by a live temporary asset even if
+ * the process stopped after writing bytes but before persisting upload metadata.
+ * Call ONLY on claimed, formerly-live unbound temporary rows, not on consumed
+ * thumbnail history (whose file is now referenced by the canonical asset). */
+export function temporaryReservationKeys(row: AssetRow): string[] {
+  const existing=[row.originalStorageKey,row.thumbnailStorageKey].filter((key):key is string=>Boolean(key));
+  const expected=asRecord(asRecord(row.payload).expected);
+  if(!row.temporarySessionId||!["original","thumbnail"].includes(String(row.temporaryVariant))||
+    typeof expected.sha256!=="string"||!/^[a-f0-9]{64}$/.test(expected.sha256)||
+    typeof expected.mimeType!=="string"||!/^image\/[a-z0-9.+-]+$/.test(expected.mimeType))return existing;
+  return [...new Set([...existing,buildAssetStorageKey(row.userId,row.id,row.temporaryVariant as AssetVariant,expected.sha256,expected.mimeType)])];
 }
 
 async function assertAssetCanBind(

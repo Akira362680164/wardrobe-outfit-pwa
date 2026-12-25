@@ -204,6 +204,34 @@
       "when": 1784073600008,
       "tag": "0028_personal_agent_mutations",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "7",
+      "when": 1784073600009,
+      "tag": "0029_agent_ui_receipts",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1784073600010,
+      "tag": "0030_agent_owner_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1784073600011,
+      "tag": "0031_agent_manual_weather_override",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "7",
+      "when": 1784073600012,
+      "tag": "0032_weather_exact_date_overrides",
+      "breakpoints": true
     }
   ]
 }

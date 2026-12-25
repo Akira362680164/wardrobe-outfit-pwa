@@ -58,7 +58,7 @@ export const LocationDateOverrideSchema = z.object({
   location: WeatherLocationRefSchema,
   effectiveFrom: RealDateSchema,
   effectiveThrough: RealDateSchema,
-  source: z.literal("device_location"),
+  source: z.enum(["device_location", "manual_city"]),
   confirmedAt: DateTimeSchema,
   revision: z.number().int().positive(),
 }).strict();
@@ -86,6 +86,12 @@ export const NormalizedWeatherNowSchema = z.object({
 
 export const NormalizedWeatherHourSchema = z.object({
   time: DateTimeSchema,
+  // v1 omits a model publication timestamp; cache timestamp is not that value.
+  providerTimestampUnknown: z.literal(true).optional(),
+  feelsLikeC: z.number().finite().min(-100).max(100).optional(),
+  windGustKph: z.number().finite().nonnegative().max(500).optional(),
+  windDirectionDeg: z.number().finite().min(0).max(360).optional(),
+  uvIndex: z.number().finite().min(0).max(30).optional(),
   temperatureC: z.number().finite().min(-80).max(80),
   weatherCode: z.string().regex(/^\d{3}$/),
   weatherText: z.string().trim().min(1).max(80),

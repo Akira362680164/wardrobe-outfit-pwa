@@ -1,3 +1,6 @@
+import { GarmentMeasurementsSchema, type GarmentMeasurements, type GarmentReviewIssue } from "@wardrobe/cloud-contracts";
+import { normalizeGarmentReview } from "./garment-review.js";
+import { WorkspaceApiError } from "./errors.js";
 import {
   normalizeGarmentCategory,
   normalizeSeasonList,
@@ -13,8 +16,21 @@ type NormalizedColorInfo =
   | { mode: "main_with_accent"; primary: SystemColor; accents: SystemColor[] }
   | { mode: "multicolor"; primaries: SystemColor[] };
 
+export function validateGarmentMeasurements(value:unknown):GarmentMeasurements|undefined {
+  if(value===null||value===undefined)return undefined;
+  const parsed=GarmentMeasurementsSchema.safeParse(value);
+  if(!parsed.success)throw new WorkspaceApiError(422,"invalid_request","成衣尺寸必须是可信官方成衣表或本人实测的厘米数据；官方表需实际购买尺码及公开商品/尺寸表链接。未知请留空");
+  return parsed.data;
+}
+
 export function normalizeGarmentPayload(payload: Record<string, unknown>): Record<string, unknown> {
-  return normalizeCatalogItemPayload(payload);
+  const detected:GarmentReviewIssue[]=[];
+  const next=normalizeCatalogItemPayload(payload,detected);
+  normalizeGarmentReview(payload,next,detected);
+  const measurements=validateGarmentMeasurements(payload.measurements);
+  if(measurements!==undefined)next.measurements=measurements;
+  else delete next.measurements;
+  return next;
 }
 
 export function normalizeWishlistPayload(payload: Record<string, unknown>): Record<string, unknown> {
@@ -30,32 +46,36 @@ export function normalizeWorkspacePayload(
   return payload;
 }
 
-function normalizeCatalogItemPayload(payload: Record<string, unknown>): Record<string, unknown> {
+function normalizeCatalogItemPayload(payload: Record<string, unknown>, detected?:GarmentReviewIssue[]): Record<string, unknown> {
   const next = { ...payload };
+  for(const [key,max] of [["productColorName",120],["productColorCode",80]] as const) {
+    const raw=payload[key];
+    if(typeof raw==="string" && raw.trim() && raw.trim().length<=max) next[key]=raw.trim(); else delete next[key];
+  }
   let needsReview = payload.needsReview === true;
 
   const category = normalizeGarmentCategory(payload.category);
   const normalizedCategory: GarmentCategory = category ?? "tops";
   next.category = normalizedCategory;
-  if (!category) needsReview = true;
+  if (!category) {needsReview = true;detected?.push({field:"category",reason:"提交的分类为空或不在支持分类中，已采用暂定分类",status:"pending"});}
 
   const rawSubcategory = typeof payload.subcategory === "string" ? payload.subcategory.trim() : "";
   const subcategory = normalizeSubcategoryForCategory(normalizedCategory, rawSubcategory);
   if (subcategory) next.subcategory = subcategory;
   else delete next.subcategory;
-  if (rawSubcategory && !subcategory) needsReview = true;
+  if (rawSubcategory && !subcategory) {needsReview = true;detected?.push({field:"subcategory",reason:"提交的细分类与当前大类不匹配或无法识别",status:"pending"});}
 
   const normalizedColors = normalizeColorInfo(payload.colors);
   next.colors = normalizedColors.colors;
-  if (normalizedColors.needsReview) needsReview = true;
+  if (normalizedColors.needsReview || (detected && normalizedColors.colors.mode==="single" && normalizedColors.colors.primary==="未标注")) {needsReview = true;detected?.push({field:"colors",reason:"提交的颜色无法确认或不在有效色调中",status:"pending"});}
 
   const seasons = normalizeSeasonList(payload.seasons);
   next.seasons = seasons;
-  if (hasInvalidEnumValues(payload.seasons, seasons)) needsReview = true;
+  if (hasInvalidEnumValues(payload.seasons, seasons)) {needsReview = true;detected?.push({field:"seasons",reason:"提交的季节包含无法识别的值",status:"pending"});}
 
   const styles = normalizeStyleList(payload.styles);
   next.styles = styles;
-  if (hasInvalidEnumValues(payload.styles, styles)) needsReview = true;
+  if (hasInvalidEnumValues(payload.styles, styles)) {needsReview = true;detected?.push({field:"styles",reason:"提交的风格包含无法识别的值",status:"pending"});}
 
   if (needsReview) next.needsReview = true;
   else if (payload.needsReview === false) next.needsReview = false;

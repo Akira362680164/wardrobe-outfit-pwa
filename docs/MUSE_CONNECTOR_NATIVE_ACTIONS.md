@@ -1,0 +1,119 @@
+# Wardora × Muse 自定义连接器：原生 MCP 接入与异步衣橱投影
+
+> 权威后端位于用户自己的服务器。Muse Space 的浏览器/action 不能直接同步调用个人连接器，因此此方案不假设该能力。Muse Agent 调自定义连接器，Space 只展示缓存和 pending outbox，绝不复制一套可独立改写的权威业务数据库。
+
+## 1. 安全连接
+
+- MCP endpoint: `https://api.zhengfangapps.cloud/wardrobe/mcp`，HTTPS Streamable HTTP POST，JSON-RPC 2.0，协议版本目前 `2025-03-26`。以服务端实际 `initialize` 和 `tools/list` 为准。
+- 管理员明确批准某个 owner 后，经服务器 SSH CLI 一次签发 **唯一通用个人 token**，格式 `wdr_personal_…`。同一人 Muse/Dot 使用同一 token 与同一份权威数据。个人 token 是 Bearer credential，不是登录账号。
+- 只通过 Muse 自定义连接器的 Secure Vault 配置 `Authorization: Bearer <唯一 token>`；不要将明文放进 Space 静态前端、客户端 localStorage、业务缓存、自动化 outbox、提示词、模型日志或用户可分享 URL。
+- 请求中不传 owner/userId。后端由 token hash 查出 owner、scopes 并验证记录及图片归属。邮箱/微信/手机号/公开注册、HTTP grant 管理均关闭，Agent 不能签发或提升授权。失密时管理员轮换，所有旧客户端立即不能发起新授权请求，更新两侧 Secure Vault 即可。
+- 私有授权权限为 `wardrobe:read`（必需）、`wardrobe:write`、`images:read`。无 scope 时对应工具不展示；直接猜工具名调用也会被拒绝。
+
+## 2. 工具与精确输入
+
+`MUSE_WARDROBE_NATIVE_TOOL_SCHEMAS.json` 是由生产候选代码实际生成的 36 个 UI、天气与图片工具 JSON Schema（加原3个兼容工具共39个，完整工具见 MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json），而非凭想象写接口。所有追加字段除表内注明可选均必填；未知字段拒绝；UUID 为真实后端 DTO ID。精确数字范围、枚举、可空字段和嵌套属性以 JSON Schemas 及服务器 Zod 校验为准。以下表用于实现导航。
+
+### 14 个只读 UI actions（含天气城市搜索）
+
+| 工具名 | arguments |
+|---|---|
+| `getConnectionStatus` | `{}` |
+| `getSyncVersion` | `{}` |
+| `getToday` | `{date?}`；YYYY-MM-DD，不传即北京时间今天；现有和风天气与位置状态 |
+| `searchWeatherLocations` | 以真实 tools/list 城市搜索 schema 为准 |
+| `listGarments` | `{filter?,cursor?,limit?}`；filter 可有 query/category/subcategory/colorFamily/color/season/status；locationId 仅旧兼容，不再询问或呈现；cursor 服务端返回，limit 1–1000，默认100 |
+| `getGarment` | `{id}` |
+| `listLocations` | `{}` |
+| `listOutfits` | `{source?}`；all/real_photo/ai_generated |
+| `getOutfit` | `{id}` |
+| `listPlans` | `{month}`，YYYY-MM |
+| `listPackingLists` | `{}` |
+| `getPackingList` | `{tripSlug}`，业务 UUID |
+| `listWishlist` | `{filter?}`，可含 status/verdict |
+| `getWishlistItem` | `{id}` |
+
+### 21 个写入 UI actions（含天气位置）
+
+所有写入均必须由调用方稳定生成唯一 `clientMutationId`（1–160 个 ASCII 字母数字及 ._: -，不能含空格），每次真正修改一个新 ID，因网络/同步失败重试必须完全保留原 id 和参数。多数实体写入必需最新 `expectedRevision` 正整数。更新 payload 不允许传 ownership 或整行原始数据。
+
+| 工具名 | arguments（每项另含 clientMutationId） |
+|---|---|
+| `updateGarment` | `{id,expectedRevision,patch}`；patch: name/category/subcategory/colors/seasons/styles/temperatureRange/material/price/notes/productColorName/productColorCode/status/**measurements**（locationId 仅旧兼容） 均可选；measurements 省略保留，null 清除，来源/字段见 [成衣实寸](GARMENT_MEASUREMENTS.md) |
+| `setWeatherLocation` | 以真实 tools/list 现有天气位置 revision/参数 schema 为准 |
+| `deleteGarment` | `{id,expectedRevision}` |
+| `setPrimaryImage` | `{garmentId,assetId,expectedRevision}`；额外要求 images:read |
+| `deleteGarmentImage` | 同上，只删除衣物下的该绑定；保留其他实体仍关联的资产 |
+| `adoptRecommendation` | `{date,planId?,title,scene?,itemIds,outfitId?}`；itemIds 为去重非空衣物 UUID 数组 |
+| `markWorn` | `{date,planId?,garmentIds?,outfitId?,expectedRevision?}`；若已有 planId 则传当前 revision；若新建实穿则提供 garmentIds/outfitId 并省略 revision |
+| `cancelWorn` | `{date,planId,expectedRevision}` |
+| `swapBackup` | `{date,backupPlanId,expectedRevision?}`；推荐总是传最新 revision |
+| `removePlan` | `{planId,expectedRevision}`；先取消实穿再删除 |
+| `togglePackingItem` | `{tripSlug,itemId,checked,expectedRevision}` |
+| `updateOutfit` | `{id,expectedRevision,patch:{name?,scene?}}` |
+| `deleteOutfit` | `{id,expectedRevision}` |
+| `updateWishlistItem` | `{id,expectedRevision,patch}`；与衣物通用属性同一契约，不含 locationId/status，另可传 assessment 参与重新评估 |
+| `setWishlistStatus` | `{id,expectedRevision,status}`；interested/rejected/archived/purchased；购买会从权威后端转入衣物 |
+| `deleteWishlistItem` | `{id,expectedRevision}` |
+| appendGarmentImage | {garmentId,expectedRevision,makePrimary?,image}；保留旧主图；首次无图追加自动设为主图；image 可选结构化 provenance |
+| createOutfit | {name,scene?,source,itemIds,coverImage?}；source ai_generated/real_photo；真实唯一 owner UUID；可选效果图原图 |
+| createWishlistItem | {name,category,colors,subcategory?,seasons?,styles?,temperatureRange?,material?,price?,notes?,productColorName?,productColorCode?,productUrl?,assessment?,image?}；初始 interested，真实商品/原图来源 |
+| upsertPackingList | {tripSlug?,expectedRevision?,title?,startDate?,endDate?,locationSummary?,items?,removeItemIds?}；新建必填标题起止日期，编辑必须现有 tripSlug/revision；items 增量编辑，removeItemIds 才显式删除 |
+| setDailyRecommendations | {date,primary,backups:[choice,choice],expectedPlans:[{planId,expectedRevision}],replaceExisting?}；choice 包含 title、scene?、itemIds、outfitId?；原子保存主计划与两套不同备选；有未穿计划才需明确替换，已穿不可覆写 |
+
+
+### 保留原 MCP 工具
+
+`list_garments`、`get_garment`、`create_garment`（原返回结构不变）。`create_garment` 用于 Agent 照片录入：`{clientMutationId:uuid,payload,image?:{mimeType:"image/jpeg"|"image/png"|"image/webp",base64,width?,height?,fieldName?,provenance?}}`。输入原图最大8MiB，服务端生成缩略图。可选 payload.measurements 只允许实际购买尺码对应的官方成衣实寸或本人实测；见 [成衣实寸](GARMENT_MEASUREMENTS.md)，无法核实留空。旧 `get_garment` 优先内联缩略图，个别过大历史原图使用新分块工具。
+
+## 3. JSON-RPC 2.0 返回
+
+例（连接器自动携带已配置 Bearer credential）：
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"listGarments","arguments":{"limit":50}}}
+```
+
+成功：新工具 MCP result 同时包含 structuredContent 与纯 JSON text；业务内容是同一份，不是两次执行。
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"data\":{\"items\":[],\"nextCursor\":null,\"total\":0,\"stats\":{\"total\":0,\"laundry\":0,\"repair\":0,\"archived\":0},\"syncVersion\":0}}"}],"structuredContent":{"data":{"items":[],"nextCursor":null,"total":0,"stats":{"total":0,"laundry":0,"repair":0,"archived":0},"syncVersion":0}},"isError":false}}
+```
+
+业务错误通过 MCP HTTP 200 + `result.isError: true` 返回（遵循 tool invocation error），读取 `result.structuredContent.error`；如 SDK 只提供文本，则解析 `result.content[0].text`。例如旧 revision 被拒绝：
+
+```json
+{"error":{"code":"revision_conflict","message":"内容已在别处更新，请刷新","current":{"id":"00000000-0000-4000-8000-000000000001","revision":3,"name":"当前权威数据"}}}
+```
+
+`current` 是脱敏的真实 UI DTO（上面仅示意字段）；拿当前 revision 刷新再决定是否重提修改，不可悄悄把未成功操作标为已完成。跨用户或不存在返回 not_found；权限 not_connected；参数或冲突复用 mutation ID 返回 validation；内部服务错误返回 server；超出响应安全上限返回 response_too_large（若写入已提交，error.committed 为 true，应读取确认，不能更换 mutation ID 重发）。未授权 bearer 直接 HTTP 401，与此前 MCP 相同。路由/JSON-RPC 协议异常仍走协议错误。所有回复 no-store。
+
+## 4. 私有图片读取（只读）
+
+每次使用真实 DTO `images[]` 中的 assetId，并绑定 resource/entityId，而非把任何猜到的资产 URL 当公开地址。
+
+```json
+{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"getWardrobeImage","arguments":{"resource":"garments","entityId":"<业务 UUID>","assetId":"<图像 UUID>","variant":"thumbnail","limitBytes":1048576}}}
+```
+
+- resource: garments / outfits / wishlist；variant 默认 thumbnail；original 按需；offset 默认0；limitBytes 1–1,048,576，默认为该上限。
+- `structuredContent.data` 包含 resource/entityId/assetId/variant/mimeType/totalBytes/offset/length/sha256/chunkSha256/nextOffset/base64。sha256 是完整真实内容的 hash；chunkSha256 是本块 bytes 的 hash。服务器读完受限文件并验证完整哈希才返回该块。完成且整图只需一块时额外返回 MCP 原生 image content；分块数据绝不能当独立 JPEG/PNG 来解码展示。
+- 如 nextOffset 非 null，保持其余参数不变，传 `offset:nextOffset`、`expectedSha256:首块 sha256` 继续，直到 null。每块验证 base64 decode 后 bytes 长度/hash，按 offset 顺序拼接并校验总长度/完整 hash；如果 hash 变化或图片解绑，放弃之前的半份并重新获取。
+- 每次最大 1 MiB 解码块，完整图片安全支持16MiB 内文件，覆盖现有8MiB录入和15MiB存储上限。实际测试3.3MiB PNG跨4块组装；连同 JSON text/structuredContent/可选原生 image 后，整个新 MCP tool result 预算9MiB，低于10MiB上限。不是通过暴露公网带token URL来传图。
+- 缓存只保存当前私人 Space 授权范围的缩略图；以 assetId+variant+SHA256 去重。删衣物或解绑时清理失效投影；原图按任务需要通过连接器取回，不能扩散到公共存储。
+
+## 5. Muse Space 异步缓存/Outbox
+
+- 以 `getSyncVersion` 开始并结束一次刷新。读取现有所有授权 DTO（包含可选 measurements 原样投影），至少按 listGarments.nextCursor 拉完全部页，月份计划按需读取；详情图与父实体保持绑定。所有记录 revision 与返回 syncVersion 原样保存，不伪造服务端版本。前后两次 syncVersion 不同则本次读取不是一致快照，重新读取/重建 staging projection，全部通过后原子发布缓存。
+- Space 页面只允许记录待确认操作（pending），包括原 action name、参数、clientMutationId、expectedRevision、发起时间、状态。不要预写权威数据或标记“已成功”。Muse Agent 拉取 pending，调用对应 MCP tool；收到成功的权威 DTO 后回写投影并标为已提交，暂时不可用/版本冲突保留待重试/冲突提示。
+- 不主动开启公网账户注册，不增设私有后端第二份业务库、缓存服务或队列。用户暂未要求定时任务。真实 Muse Space → connector 不能同步调用是用户实际核验的限制；本服务只提供经授权的直接 MCP 业务入口。
+
+## 6. 验收摘要
+
+真实 fresh PostgreSQL + 临时 private 文件存储测试中，分别以 HTTP 与 MCP transport 运行旧动作和五项新增业务闭环相同的领域行为测试，包括分页/实体投影/图片/幂等重放、HTTP 与 MCP 共用同一 mutation receipt、revision_conflict.current、并发更新、穿搭采用/取消、清单与种草转入、记录删除；错误不能越权访问其他 owner。实际 PNG 经原图分块读回、全文件与块 hash 校验，模拟存储篡改被拒。原3 MCP工具的契约回归保留。Token-only CLI 双宿主使用同一 token 的实际 E2E 继续通过。真实账号、真实衣物和凭据均未用于测试。Muse平台真实连接器调用需实际安装和管理员签发后由用户复核。
+
+## Wardora 真正待核对闭环
+保持39工具。读取新可选 reviewIssues，filter.needsReview 进行独立准确分页；旧 unknown flag 明确 legacy。本轮新增 updateGarment.patch.reviewIssues/needsReview 为可选，普通修改保留状态；确认必须完整逐项结果，原始原因不覆盖，最终真实 pending=false 才消除。详见 MUSE_GARMENT_REVIEW_WORKFLOW.md。
+
+## 2026-12-25 候选决策卡 v2
+见 MUSE_GARMENT_REVIEW_CHOICES_20261225.md。原39工具不变，reviewIssues 可选 candidateDetails/aiConfidence/ownerNote，旧候选字符串兼容；真实无置信数字不编，选候选保存实际 canonical 字段，其他说明保留 pending。

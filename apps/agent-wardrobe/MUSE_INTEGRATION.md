@@ -24,9 +24,18 @@ Content-Type: application/json
 - `wardrobe:write` 允许通过 MCP 工具建立衣物。
 - `images:read` 允许读取已归属该用户衣物的原图或缩略图。
 
-## Muse 空间代理
+## React 页面 actions（新入口；不是原始 MCP）
 
-空间服务端将本地 `POST /actions` 映射至衣橱 API 的 `POST /api/agent/actions`，请求体为 `{"action":"listGarments","args":{"limit":50}}`，并附加 `Authorization: Bearer <服务端授权令牌>`。目前支持：
+- 保留现有客户端 `createRemoteSource("muse", "./actions")`。由身份可信的宿主在服务端运行 [同源适配器](host/README.md)，将页面请求转发至 `POST /api/agent/ui/actions`，图片走同源 `wardrobe-assets/{resource}/{entityId}/{assetId}/{variant}`。不要把页面直接连到下面的旧接口：旧接口返回原始工作区实体，页面需要扁平视图。
+- 成功均为 `{data}`，失败为 `{error:{code,message,current?}}`。向请求体伪造 userId 不被接受；授权决定衣橱，页面身份和每份授权的绑定由宿主负责。
+- 支持13个查询：`getConnectionStatus/getSyncVersion/getToday/listGarments/getGarment/listLocations/listOutfits/getOutfit/listPlans/listPackingLists/getPackingList/listWishlist/getWishlistItem`。日期用上海时区，未采集真实天气或实际推送时显示空态，不伪造推送。图片 URL 每次都要授权，不是可分享的永久公开链接。
+- 支持15个写操作：`updateGarment/deleteGarment/setPrimaryImage/deleteGarmentImage/adoptRecommendation/markWorn/cancelWorn/swapBackup/removePlan/togglePackingItem/updateOutfit/deleteOutfit/updateWishlistItem/setWishlistStatus/deleteWishlistItem`。已确认穿着的计划须先取消确认才可删除；不安全或归属不明确的历史穿着操作会返回冲突而不是级联破坏历史。
+- 同一授权内，同一 `clientMutationId` 和同一内容重放原回执；改内容复用该编号拒绝。数据库更改和回执同一事务提交，恢复网络后用同一编号重试。旧版本写入拒绝并要求刷新。图片只读当前用户、当前可见实体、列入该实体元数据的绑定。
+- `saveConnectionToken` **不是**衣橱业务后端 action；只有宿主提供私有账号绑定校验和真正的安全存储时才能启用。正式部署须先升级数据库迁移0029；没有目标 Muse 宿主身份接口与密钥存储实测之前，不能称正式 Muse 已接通。
+
+## 旧版 Agent 原始接口（兼容保留，非页面接口）
+
+旧版集成仍可使用衣橱 API 的 `POST /api/agent/actions`，请求体为 `{"action":"listGarments","args":{"limit":50}}`，并附加 `Authorization: Bearer <服务端授权令牌>`。目前支持：
 
 - `getConnectionStatus`、`getSyncVersion`、`getToday`（当天计划和实穿记录）
 - `listGarments`、`getGarment`

@@ -1,0 +1,24 @@
+import type {Garment,GarmentFilter,DataSource} from '../contract';
+
+export type CurrentSeason='spring'|'summer'|'autumn'|'winter';
+export function seasonForDate(date:string):CurrentSeason {
+  const month=Number(date.slice(5,7));
+  return month>=3&&month<=5?'spring':month>=6&&month<=8?'summer':month>=9&&month<=11?'autumn':'winter';
+}
+export function closetCounts(items:Garment[],season:CurrentSeason) {
+  const current=items.filter(g=>g.status!=='archived');
+  return {all:current.length,seasonal:current.filter(g=>g.status==='active'&&(g.seasons.includes(season)||g.seasons.includes('all'))).length,pending:current.filter(g=>g.needsReview).length};
+}
+export async function readClosetPages(source:Pick<DataSource,'listGarments'>,filter:GarmentFilter={}) {
+  const items:Garment[]=[];const ids=new Set<string>(),cursors=new Set<string>();let cursor:string|undefined,version:number|undefined;
+  do {
+    const page=await source.listGarments({filter,limit:200,...(cursor?{cursor}:{})});
+    if(version!==undefined&&page.syncVersion!==version)throw new Error('衣橱列表已更新，请重试');
+    version=page.syncVersion;
+    for(const g of page.items)if(!ids.has(g.id)){ids.add(g.id);items.push(g);}
+    const next=page.nextCursor??undefined;
+    if(next&&cursors.has(next))throw new Error('衣橱列表分页异常，请重试');
+    if(next)cursors.add(next);cursor=next;
+  }while(cursor);
+  return {items,syncVersion:version};
+}

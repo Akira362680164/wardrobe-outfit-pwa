@@ -1,0 +1,581 @@
+import { applyGarmentReviewPatch } from "../workspace/garment-review.js";
+import { z } from "zod";
+import { agentImageInput, type StagedUiImage } from "./ui-image-write.js";
+import { GarmentMeasurementsSchema, GarmentReviewIssuesSchema, type WorkspaceAssetMutation, type WorkspaceCommandResponse, type WorkspaceEntity } from "@wardrobe/cloud-contracts";
+import { GARMENT_CATEGORY_IDS, GARMENT_STATUS_VALUES, COLOR_CATALOG, normalizeSubcategoryForCategory, normalizeSeasonList, normalizeStyleList } from "@wardrobe/domain-catalog";
+import type { WorkspaceCommandService } from "../workspace/command-service.js";
+import { WorkspaceApiError } from "../workspace/errors.js";
+import type { WorkspaceResource } from "../workspace/query-service.js";
+import { readUiAction, imageMetadataField, visibleFields, type UiReadContext } from "./ui-read.js";
+
+export const UI_WRITE_ACTIONS = [
+  "updateGarment", "deleteGarment", "setPrimaryImage", "deleteGarmentImage", "adoptRecommendation",
+  "markWorn", "cancelWorn", "swapBackup", "removePlan", "togglePackingItem", "updateOutfit",
+  "deleteOutfit", "updateWishlistItem", "setWishlistStatus", "deleteWishlistItem", "appendGarmentImage", "createOutfit", "createWishlistItem", "upsertPackingList", "setDailyRecommendations",
+] as const;
+type Ctx = UiReadContext & { command: WorkspaceCommandService; stepId: (step: string) => string; deviceId: string; stagedImage?:StagedUiImage };
+type Dict = Record<string, unknown>;
+const id = z.string().uuid();
+const revision = z.number().int().positive();
+const date = z.string().date();
+const clientMutationId = z.string().min(1).max(160).regex(/^[A-Za-z0-9._:-]+$/);
+const name = z.string().trim().min(1).max(200);
+const note = z.string().max(4000);
+const color = z.enum(COLOR_CATALOG.map(c=>c.value) as [string,...string[]]);
+const colors = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("single"), primary: color }).strict(),
+  z.object({ mode: z.literal("main_with_accent"), primary: color, accents: z.array(color).min(1).max(8) }).strict(),
+  z.object({ mode: z.literal("multicolor"), primaries: z.array(color).min(2).max(8) }).strict(),
+]);
+const temp = z.object({ minC: z.number().finite().min(-100).max(100).optional(), maxC: z.number().finite().min(-100).max(100).optional() }).strict()
+  .refine(v => v.minC === undefined || v.maxC === undefined || v.minC <= v.maxC);
+const textArray = z.array(z.string().max(80)).max(30);
+const attributes = z.object({
+  name: name.optional(), category: z.enum(GARMENT_CATEGORY_IDS).optional(), subcategory: z.string().max(100).nullable().optional(),
+  colors: colors.optional(),
+  productColorName:z.string().trim().min(1).max(120).nullable().optional(),
+  productColorCode:z.string().trim().min(1).max(80).nullable().optional(), seasons: textArray.optional(), styles: textArray.optional(), temperatureRange: temp.nullable().optional(),
+  material: z.string().max(300).nullable().optional(), price: z.number().finite().nonnegative().max(100000000).nullable().optional(),
+  notes: note.nullable().optional(),
+}).strict();
+const garmentPatch = attributes.extend({ locationId: z.string().min(1).max(200).optional(), status: z.enum(GARMENT_STATUS_VALUES).optional(), measurements:GarmentMeasurementsSchema.nullable().optional(), needsReview:z.boolean().optional(),reviewIssues:GarmentReviewIssuesSchema.optional() }).strict();
+const base = { expectedRevision: revision, clientMutationId };
+const entityArgs = z.object({ id, ...base }).strict();
+const planArgs = z.object({ planId: id, ...base }).strict();
+const imageArgs = z.object({ garmentId: id, assetId: id, ...base }).strict();
+const items = z.array(id).min(1).max(50).refine(v => new Set(v).size === v.length);
+const publicProductUrl=z.string().trim().max(2048).regex(/^https:\/\/[^\s]+$/).refine(v=>{
+  try{const u=new URL(v);return !u.username&&!u.password&&u.protocol==="https:"&&
+    ![...u.searchParams.keys()].some(k=>/token|password|credential|secret|session|signature|auth|key/i.test(k))&&!/token|password|credential|secret|session|signature/i.test(u.hash);}
+  catch{return false;}
+});
+const uniqueGarments=z.array(id).max(100).refine(v=>new Set(v).size===v.length);
+const assessmentSchema=z.object({
+  score:z.number().finite().min(0).max(100).optional(),
+  verdict:z.enum(["worth_buying","consider","not_recommended","unknown"]),
+  summary:z.string().trim().min(1).max(1000),
+  matchReasons:z.array(z.string().trim().min(1).max(500)).max(20).default([]),
+  conflictReasons:z.array(z.string().trim().min(1).max(500)).max(20).default([]),
+  similarOwnedItemIds:uniqueGarments.default([]),
+  suggestedOutfits:z.array(z.object({title:name,itemIds:items,reason:z.string().trim().min(1).max(600)}).strict()).max(10).default([]),
+}).strict();
+const packingItemId=z.string().trim().min(1).max(200);
+const packingItem=z.object({
+  id:packingItemId.optional(),garmentId:id.nullable().optional(),
+  label:z.string().trim().min(1).max(200).optional(),
+  dateKeys:z.array(date).max(60).refine(v=>new Set(v).size===v.length).optional(),
+  category:z.string().trim().max(100).nullable().optional(),
+  checked:z.boolean().optional(),
+}).strict();
+const recommendationChoice=z.object({title:name,scene:z.string().trim().max(200).optional(),itemIds:items,outfitId:id.optional()}).strict();
+const expectedPlan=z.object({planId:id,expectedRevision:revision}).strict();
+export const UI_WRITE_ARGS = {
+  updateGarment:entityArgs.extend({patch:garmentPatch}),
+  updateWishlistItem:entityArgs.extend({patch:attributes.extend({assessment:assessmentSchema.optional()})}),
+  updateOutfit:entityArgs.extend({patch:z.object({name:name.optional(),scene:z.string().trim().max(200).optional()}).strict()}),
+  deleteGarment:entityArgs,deleteWishlistItem:entityArgs,deleteOutfit:entityArgs,
+  setPrimaryImage:imageArgs,deleteGarmentImage:imageArgs,
+  appendGarmentImage:z.object({garmentId:id,...base,makePrimary:z.boolean().default(false),image:agentImageInput}).strict(),
+  createOutfit:z.object({name,scene:z.string().trim().max(200).optional(),source:z.enum(["ai_generated","real_photo"]),itemIds:items,coverImage:agentImageInput.optional(),clientMutationId}).strict(),
+  createWishlistItem:attributes.extend({name,category:z.enum(GARMENT_CATEGORY_IDS),colors,productUrl:publicProductUrl.optional(),assessment:assessmentSchema.optional(),image:agentImageInput.optional(),clientMutationId}),
+  upsertPackingList:z.object({
+    tripSlug:id.optional(),expectedRevision:revision.optional(),clientMutationId,
+    title:name.optional(),startDate:date.optional(),endDate:date.optional(),locationSummary:z.string().trim().max(500).optional(),
+    items:z.array(packingItem).max(300).default([]),
+    removeItemIds:z.array(packingItemId).max(300).refine(v=>new Set(v).size===v.length).default([]),
+  }).strict(),
+  setDailyRecommendations:z.object({
+    date,primary:recommendationChoice,backups:z.array(recommendationChoice).min(2).max(2),
+    expectedPlans:z.array(expectedPlan).max(100).refine(v=>new Set(v.map(x=>x.planId)).size===v.length),
+    replaceExisting:z.boolean().default(false),clientMutationId,
+  }).strict(),
+  adoptRecommendation:z.object({date,planId:id.optional(),title:name,scene:z.string().max(200).optional(),itemIds:items,outfitId:id.optional(),clientMutationId}).strict(),
+  markWorn:z.object({date,planId:id.optional(),garmentIds:items.optional(),outfitId:id.optional(),expectedRevision:revision.optional(),clientMutationId}).strict(),
+  cancelWorn:planArgs.extend({date}),swapBackup:z.object({date,backupPlanId:id,expectedRevision:revision.optional(),clientMutationId}).strict(),
+  removePlan:planArgs,togglePackingItem:z.object({tripSlug:id,itemId:z.string().min(1).max(200),checked:z.boolean(),...base}).strict(),
+  setWishlistStatus:entityArgs.extend({status:z.enum(["interested","rejected","archived","purchased"])}),
+} as const;
+const invalid = (message: string): never => { throw new WorkspaceApiError(422, "invalid_request", message); };
+const missing = (message: string): never => { throw new WorkspaceApiError(404, "not_found", message); };
+const conflict = (message: string, current?: unknown): never => { throw new WorkspaceApiError(409, "conflict", message, false, current); };
+function record(v: unknown): Dict { return v && typeof v === "object" && !Array.isArray(v) ? v as Dict : {}; }
+function sameIds(a: string[], b: string[]) { return a.length === b.length && a.every(v => b.includes(v)); }
+function committed(response: WorkspaceCommandResponse): WorkspaceCommandResponse {
+  if (response.status !== "committed") throw new WorkspaceApiError(409, "mutation_in_progress", "同一操作处理中，请重试", true);
+  return response;
+}
+async function row(ctx: Ctx, resource: WorkspaceResource, id: string) { return (await ctx.query.detail({ resource, id, userId: ctx.userId })).data; }
+async function rev(ctx: Ctx) { return await ctx.query.serverRevision(ctx.userId); }
+async function all(ctx: Ctx, resource: WorkspaceResource, day?: string) {
+  let cursor: string | undefined; const result: WorkspaceEntity[] = [];
+  do {
+    const page = await ctx.query.list({ resource, userId: ctx.userId, limit: 200, cursor, ...(day ? { startDate: day, endDate: day } : {}) });
+    result.push(...page.items); cursor = page.nextCursor;
+  } while (cursor);
+  return result;
+}
+async function readItem(ctx: Ctx, resource: WorkspaceResource, id: string) {
+  const action = resource === "garments" ? "getGarment" : resource === "wishlist" ? "getWishlistItem" : resource === "outfits" ? "getOutfit" : resource === "trip-plans" ? "getPackingList" : undefined;
+  if (!action) {
+    const entity = await row(ctx, resource, id);
+    const day = String(entity.payload.date ?? "");
+    const result = await readUiAction("listPlans", { month: day.slice(0,7) }, ctx) as { items: { id: string }[] };
+    const plan = result.items.find(p => p.id === id);
+    if (!plan) return missing("计划不存在");
+    return plan;
+  }
+  return await readUiAction(action, resource === "trip-plans" ? { tripSlug: id } : { id }, ctx);
+}
+async function check(ctx: Ctx, resource: WorkspaceResource, entity: WorkspaceEntity, expected?: number) {
+  if (expected !== undefined && entity.revision !== expected) conflict("内容已在别处更新，请刷新", await readItem(ctx, resource, entity.id));
+}
+async function update(ctx: Ctx, resource: WorkspaceResource, entity: WorkspaceEntity, payload: Dict, mutations: WorkspaceAssetMutation[] = [], step = "update") {
+  return committed(await ctx.command.update({ resource, entityId: entity.id, userId: ctx.userId, deviceId: ctx.deviceId,
+    command: { expectedRevision: entity.revision, clientMutationId: ctx.stepId(step), payload, assetMutations: mutations } }));
+}
+async function del(ctx: Ctx, resource: WorkspaceResource, entity: WorkspaceEntity, step="delete") {
+  committed(await ctx.command.delete({ resource, entityId: entity.id, userId: ctx.userId, deviceId: ctx.deviceId,
+    command: { expectedRevision: entity.revision, clientMutationId: ctx.stepId(step) } }));
+  return { deletedId: entity.id, syncVersion: await rev(ctx) };
+}
+async function location(ctx: Ctx, identifier?: string): Promise<string> {
+  const locations = await all(ctx, "locations");
+  const values = locations.map(e => ({ id: String(e.payload.dexieId ?? e.id), row: e }));
+  if (identifier !== undefined) {
+    const found = values.find(e => e.id === identifier);
+    if (!found) return missing("收纳位置不存在");
+    return found.id;
+  }
+  if (!values.length) return "home"; // existing internal compatibility default; never require a user-entered storage location
+  values.sort((a,b) => Number(a.row.payload.sortOrder ?? 0)-Number(b.row.payload.sortOrder ?? 0));
+  return values[0]!.id;
+}
+function mergeAttributes(entity: WorkspaceEntity, patch: Dict): Dict {
+  const payload = { ...entity.payload };
+  for (const [k,v] of Object.entries(patch)) {
+    // Keep the explicit null sentinel until the canonical command validator;
+    // otherwise its legacy omitted-field preservation would undo a clear.
+    if (v === null && k !== "measurements") delete payload[k]; else payload[k] = v;
+  }
+  if (patch.category !== undefined || patch.subcategory !== undefined) {
+    if (typeof payload.subcategory === "string" && !normalizeSubcategoryForCategory(payload.category as typeof GARMENT_CATEGORY_IDS[number],payload.subcategory)) {
+      if (patch.subcategory === undefined) delete payload.subcategory;
+      else invalid("二级分类不属于当前分类");
+    }
+  }
+  if (Array.isArray(patch.seasons) && normalizeSeasonList(patch.seasons).length !== new Set(patch.seasons).size) invalid("季节无效");
+  if (Array.isArray(patch.styles) && normalizeStyleList(patch.styles).length !== new Set(patch.styles).size) invalid("风格无效");
+  return payload;
+}
+function recordImageProvenance(payload:Dict,assetId:string,provenance:unknown) {
+  if(provenance!==undefined)payload.imageProvenanceByAssetId={...record(payload.imageProvenanceByAssetId),[assetId]:provenance};
+}
+function imageMutationPlan(entity: WorkspaceEntity, assetId: string, remove: boolean) {
+  const allowed = new Set(visibleFields("garments", entity));
+  const metaField = (row: Dict) => imageMetadataField(entity, row, "referenceOutfitImage");
+  const refs = Object.entries(entity.assetRefs ?? {}).filter(([field]) => allowed.has(field)); const target = refs.find(([,ref]) => ref.assetId === assetId);
+  if (!target) return missing("图片不存在");
+  const payload = { ...entity.payload };
+  const metas = Array.isArray(payload.referenceOutfitImages) ? payload.referenceOutfitImages.map(m => ({ ...record(m) })) : [];
+  const mutations: WorkspaceAssetMutation[] = [];
+  const main = refs.find(([field]) => field === "imageDataUrl");
+  // Reuse before replacing or clearing the old binding; domain storage manages orphan lifetimes.
+  const promote = (next: typeof target, swap: boolean) => {
+    if (next[0] === "imageDataUrl") return;
+    const meta = metas.find(m => metaField(m) === next[0]);
+    if (swap && main) {
+      mutations.push({ kind: "reuse", fieldName: next[0], assetId: main[1].assetId });
+      if (meta) { if (payload.cropBox !== undefined) meta.cropBox = payload.cropBox; else delete meta.cropBox; }
+    } else {
+      mutations.push({ kind: "remove", fieldName: next[0] });
+    }
+    // Capture selected crop before altering metadata (below snapshot taken from original).
+    const original = Array.isArray(entity.payload.referenceOutfitImages) ? entity.payload.referenceOutfitImages.map(m => ({ ...record(m) })).find(m => metaField(m) === next[0]) : undefined;
+    if (original?.cropBox !== undefined) payload.cropBox = original.cropBox; else delete payload.cropBox;
+    mutations.unshift({ kind: "reuse", fieldName: "imageDataUrl", assetId: next[1].assetId });
+  };
+  if (!remove) {
+    if (target[0] === "imageDataUrl") return { payload, mutations };
+    promote(target, true);
+    payload.referenceOutfitImages = main ? metas : metas.filter(m => metaField(m) !== target[0]);
+  } else {
+    const removedFields = new Set(refs.filter(([,r]) => r.assetId === assetId).map(([field]) => field));
+    if(payload.imageProvenanceByAssetId!==undefined){
+      const saved={...record(payload.imageProvenanceByAssetId)};delete saved[assetId];payload.imageProvenanceByAssetId=saved;
+    }
+    const successor = removedFields.has("imageDataUrl") ? refs.find(([field]) => !removedFields.has(field)) : undefined;
+    if (successor) promote(successor, false);
+    else if (removedFields.has("imageDataUrl")) delete payload.cropBox;
+    for (const field of removedFields) if (field !== "imageDataUrl" || !successor) mutations.push({ kind: "remove", fieldName: field });
+    payload.referenceOutfitImages = metas.filter(m => !removedFields.has(metaField(m) ?? "") && metaField(m) !== successor?.[0]);
+  }
+  return { payload, mutations };
+}
+
+async function today(ctx: Ctx, date: string) {
+  return await readUiAction("getToday", { date }, ctx) as { primary: {id:string}|null; backups: {id:string}[]; worn: {id:string}|null };
+}
+async function primary(ctx: Ctx, plan: WorkspaceEntity, step="primary") {
+  committed(await ctx.command.setOutfitPlanPrimary({ entityId: plan.id, userId: ctx.userId, deviceId: ctx.deviceId,
+    command: { expectedRevision:plan.revision, clientMutationId:ctx.stepId(step), payload:{} } }));
+}
+function planStatus(e: WorkspaceEntity) { return e.payload.worn === true ? "worn" : e.payload.status ?? "planned"; }
+function dateMatches(e: WorkspaceEntity, date: string) { if (e.payload.date !== date) invalid("计划日期与请求不一致"); }
+async function makePlan(ctx: Ctx, args: { date: string; title: string; scene?: string; itemIds?: string[]; outfitId?: string },step="create",recommendationSet=false) {
+  // An explicitly referenced saved outfit must own exactly the selected garments. Edited drafts are manual_items.
+  if (args.outfitId) {
+    const outfit = await readItem(ctx, "outfits", args.outfitId) as { itemIds: string[] };
+    if (args.itemIds && !sameIds(args.itemIds, outfit.itemIds)) invalid("套装与衣物选择不一致");
+  }
+  for (const garmentId of args.itemIds ?? []) await row(ctx, "garments", garmentId);
+  if (!args.outfitId && !args.itemIds?.length) invalid("计划至少需要一件衣物");
+  const p: Dict = { date:args.date, title:args.title, ...(args.scene ? { scene:args.scene } : {}), status:"planned", isPrimary:false,...(recommendationSet?{aiRecommendationSet:true}:{}),
+    ...(args.outfitId ? { sourceType:"saved_outfit", outfitId:args.outfitId } : { sourceType:"manual_items", garmentIds:args.itemIds }) };
+  const response = committed(await ctx.command.create({ resource:"outfit-plans", userId:ctx.userId, deviceId:ctx.deviceId,
+    command:{clientMutationId:ctx.stepId(step), payload:p, assetMutations:[]} }));
+  if (!response.entity) throw new WorkspaceApiError(500,"server","计划写入未返回数据");
+  return response.entity;
+}
+async function mark(ctx: Ctx, plan: WorkspaceEntity, date: string) {
+  const outfitId = typeof plan.payload.outfitId === "string" ? plan.payload.outfitId : undefined;
+  if (outfitId) {
+    // The canonical outfit command marks by outfit/date rather than plan ID. Reject ambiguity instead of touching another plan.
+    const matches = (await all(ctx,"outfit-plans",date)).filter(p => p.payload.outfitId === outfitId && ["planned","worn","changed"].includes(String(planStatus(p))));
+    if (matches.length !== 1 || matches[0]?.id !== plan.id) return conflict("当天存在重复套装计划，请先处理重复项");
+    const outfit = await row(ctx,"outfits",outfitId);
+    const legacyIds = outfit.payload.legacyItemIds ?? outfit.payload.itemIds;
+    const canonicalIds = Array.isArray(outfit.payload.garmentIds)? outfit.payload.garmentIds : undefined;
+    const rawGarments = await all(ctx,"garments");
+    const actual = rawGarments.filter(g => canonicalIds ? canonicalIds.includes(g.id) : Array.isArray(legacyIds) && legacyIds.includes(g.payload.legacyItemId)).map(g => g.id);
+    const projected = await readItem(ctx,"outfits",outfitId) as { itemIds:string[] };
+    if (!actual.length || !sameIds(actual,projected.itemIds)) conflict("此套装的旧衣物关联尚未迁移，请先在原衣橱保存一次");
+    committed(await ctx.command.markWorn({resource:"outfits",entityId:outfitId,userId:ctx.userId,deviceId:ctx.deviceId,
+      command:{expectedRevision:outfit.revision,clientMutationId:ctx.stepId("wear"),wornAt:`${date}T12:00:00.000Z`}}));
+  } else {
+    committed(await ctx.command.markWorn({resource:"outfit-plans",entityId:plan.id,userId:ctx.userId,deviceId:ctx.deviceId,
+      command:{expectedRevision:plan.revision,clientMutationId:ctx.stepId("wear"),wornAt:`${date}T12:00:00.000Z`}}));
+  }
+}
+async function verifiedAssessment(ctx:Ctx,a:z.infer<typeof assessmentSchema>) {
+  for(const itemId of new Set([...a.similarOwnedItemIds,...a.suggestedOutfits.flatMap(o=>o.itemIds)]))await row(ctx,"garments",itemId);
+  return {...a,generatedAt:new Date().toISOString()};
+}
+
+function validateNewCatalog(payload:Dict) {
+  if(typeof payload.subcategory==="string"&&!normalizeSubcategoryForCategory(payload.category as typeof GARMENT_CATEGORY_IDS[number],payload.subcategory))invalid("二级分类不属于当前分类");
+  if(Array.isArray(payload.seasons)&&normalizeSeasonList(payload.seasons).length!==new Set(payload.seasons).size)invalid("季节无效");
+  if(Array.isArray(payload.styles)&&normalizeStyleList(payload.styles).length!==new Set(payload.styles).size)invalid("风格无效");
+}
+
+async function editPackingItems(ctx:Ctx,a:z.infer<typeof UI_WRITE_ARGS.upsertPackingList>,entity:WorkspaceEntity|undefined,start:string,end:string) {
+  const existing=Array.isArray(entity?.payload.packingChecklist)?entity.payload.packingChecklist:
+    Array.isArray(entity?.payload.packingChecklistItems)?entity.payload.packingChecklistItems:[];
+  const rows=existing.map(record);
+  const oldIds=rows.map(r=>String(r.id));
+  if(new Set(oldIds).size!==oldIds.length)invalid("旧清单项编号不唯一，请先核对");
+  for(const remove of a.removeItemIds)if(!oldIds.includes(remove))missing("待移除清单项不存在");
+  const submitted=a.items.flatMap(item=>item.id?[item.id]:[]);
+  if(new Set(submitted).size!==submitted.length||submitted.some(id=>a.removeItemIds.includes(id)))invalid("清单项重复或同时要求移除");
+  const list=rows.filter(r=>!a.removeItemIds.includes(String(r.id)));
+  for(const [index,item]of a.items.entries()) {
+    const found=item.id===undefined?-1:list.findIndex(r=>r.id===item.id);
+    if(item.id!==undefined&&found<0&&entity)missing("编辑的清单项不存在；新增项请省略 id");
+    const old=found>=0?list[found]:{};
+    const garment=item.garmentId? await row(ctx,"garments",item.garmentId):undefined;
+    if(item.dateKeys?.some(d=>d<start||d>end))invalid("清单日期不在旅行起止范围");
+    const label=item.label??(typeof old.label==="string"?old.label:undefined)??(typeof garment?.payload.name==="string"?garment.payload.name:undefined);
+    if(!label)invalid("清单项须填写真实衣物或名称");
+    const newItem:Dict={...old,id:item.id??ctx.stepId("packing-item-"+index),label,checked:item.checked??(old.checked===true),
+      ...(item.dateKeys===undefined?{}:{dateKeys:item.dateKeys}),updatedAt:new Date().toISOString()};
+    if(item.dateKeys!==undefined)delete newItem.day;
+    if(item.garmentId!==undefined){
+      delete newItem.itemId;delete newItem.garmentId;
+      if(item.garmentId){newItem.garmentId=item.garmentId;newItem.source="wardrobe";}
+      else newItem.source="manual";
+    }else if(!old.source)newItem.source=old.garmentId||old.itemId?"wardrobe":"manual";
+    if(item.category!==undefined){if(item.category===null)delete newItem.category;else newItem.category=item.category;}
+    else if(!old.category&&typeof garment?.payload.category==="string")newItem.category=garment.payload.category;
+    if(found>=0)list[found]=newItem;else list.push(newItem);
+  }
+  if(list.length>300)invalid("清单数量超过上限");
+  return list;
+}
+
+export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promise<unknown> {
+  switch (action) {
+    case "updateGarment":
+    case "updateWishlistItem":
+    case "updateOutfit": {
+      const resource = action === "updateGarment" ? "garments" : action === "updateWishlistItem" ? "wishlist" : "outfits";
+      const a = UI_WRITE_ARGS[action].parse(args);
+      const entity = await row(ctx, resource, a.id);
+      await check(ctx, resource, entity, a.expectedRevision);
+      if (!Object.keys(a.patch).length) invalid("没有需要更新的字段");
+      const patch: Dict = { ...a.patch };
+      if (resource === "garments" && typeof patch.locationId === "string") patch.locationId = await location(ctx, patch.locationId);
+      if (resource === "outfits" && patch.scene !== undefined) patch.activity = patch.scene;
+      if(resource==="wishlist"&&patch.assessment!==undefined) {
+        patch.aiAssessment=await verifiedAssessment(ctx,assessmentSchema.parse(patch.assessment));
+        delete patch.assessment;
+      }
+      const payload = mergeAttributes(entity,resource==="garments"?applyGarmentReviewPatch(entity.payload,patch):patch);
+      await update(ctx, resource, entity, payload);
+      return { item: await readItem(ctx, resource, entity.id), syncVersion: await rev(ctx) };
+    }
+    case "deleteGarment":
+    case "deleteWishlistItem":
+    case "deleteOutfit": {
+      const a = entityArgs.parse(args);
+      const resource = action === "deleteGarment" ? "garments" : action === "deleteWishlistItem" ? "wishlist" : "outfits";
+      const entity = await row(ctx, resource, a.id);
+      await check(ctx, resource, entity, a.expectedRevision);
+      return del(ctx, resource, entity);
+    }
+    case "createWishlistItem": {
+      const a=UI_WRITE_ARGS.createWishlistItem.parse(args),stage=ctx.stagedImage;
+      if(a.image&&!stage)throw new WorkspaceApiError(500,"server","种草图片上传准备失败");
+      const {image:_image,assessment,clientMutationId:_id,...attrs}=a;
+      validateNewCatalog(attrs);
+      const payload:Dict={...attrs,status:"interested",purchased:false};
+      if(stage){
+        if(a.image?.provenance?.kind==="ai_generated_outfit")invalid("种草商品图不能标作AI套装");
+        recordImageProvenance(payload,stage.assetId,a.image?.provenance);
+      }
+      if(assessment)payload.aiAssessment=await verifiedAssessment(ctx,assessment);
+      const response=committed(await ctx.command.create({resource:"wishlist",userId:ctx.userId,deviceId:ctx.deviceId,
+        command:{clientMutationId:stage?.commandId??ctx.stepId("create-wishlist"),payload,assetMutations:stage?[stage.mutation]:[]}}));
+      if(!response.entity)throw new WorkspaceApiError(500,"server","种草写入未返回数据");
+      return {item:await readItem(ctx,"wishlist",response.entity.id),syncVersion:await rev(ctx)};
+    }
+    case "upsertPackingList": {
+      const a=UI_WRITE_ARGS.upsertPackingList.parse(args);
+      const entity=a.tripSlug?await row(ctx,"trip-plans",a.tripSlug):undefined;
+      if(entity&&a.expectedRevision===undefined)invalid("编辑清单必须提供当前版本");
+      if(!entity&&a.expectedRevision!==undefined)invalid("创建清单不应提供版本");
+      if(entity)await check(ctx,"trip-plans",entity,a.expectedRevision);
+      const current=entity?.payload??{};
+      const start=a.startDate??String(current.startDate??"");
+      const end=a.endDate??String(current.endDate??"");
+      const title=a.title??String(current.title??"").trim();
+      if(!date.safeParse(start).success||!date.safeParse(end).success||start>end||!title)invalid("旅行起止日期和标题不完整");
+      const list=await editPackingItems(ctx,a,entity,start,end);
+      const payload={...current,title,startDate:start,endDate:end,type:current.type??"travel",packingEnabled:true,packingChecklist:list,
+        ...(Array.isArray(current.packingChecklistItems)?{packingChecklistItems:list}:{}),
+        ...(a.locationSummary===undefined?{}:{locationSummary:a.locationSummary})};
+      let tripId=entity?.id;
+      if(entity)await update(ctx,"trip-plans",entity,payload);
+      else {
+        const response=committed(await ctx.command.create({resource:"trip-plans",userId:ctx.userId,deviceId:ctx.deviceId,
+          command:{clientMutationId:ctx.stepId("create-packing"),payload,assetMutations:[]}}));
+        if(!response.entity)throw new WorkspaceApiError(500,"server","清单写入未返回数据");
+        tripId=response.entity.id;
+      }
+      return {list:await readItem(ctx,"trip-plans",tripId!),syncVersion:await rev(ctx)};
+    }
+    case "setDailyRecommendations": {
+      const a=UI_WRITE_ARGS.setDailyRecommendations.parse(args);
+      const allPlans=await all(ctx,"outfit-plans",a.date);
+      if(allPlans.some(p=>["worn","changed"].includes(String(planStatus(p)))))conflict("当天已有实际穿着或已记录变更，不替换");
+      const planned=allPlans.filter(p=>planStatus(p)==="planned");
+      if(planned.length!==a.expectedPlans.length||planned.some(p=>!a.expectedPlans.some(e=>e.planId===p.id&&e.expectedRevision===p.revision)))
+        conflict("当天穿搭计划已变化，请刷新后再决定");
+      if(planned.length&&!a.replaceExisting)conflict("已有未确认穿着的计划，需明确同意替换");
+      const choices=[a.primary,...a.backups];
+      if(new Set(choices.map(c=>JSON.stringify([...c.itemIds].sort()))).size!==3)invalid("主计划及两套备选必须为不同搭配");
+      // Validate ALL candidate links before replacing anything; further errors
+      // during delete/create/promote still roll back the entire UI receipt.
+      for(const choice of choices){
+        for(const garmentId of choice.itemIds)await row(ctx,"garments",garmentId);
+        if(choice.outfitId){
+          const outfit=await readItem(ctx,"outfits",choice.outfitId) as {itemIds:string[]};
+          if(!sameIds(outfit.itemIds,choice.itemIds))invalid("套装与衣物选择不一致");
+        }
+      }
+      for(const [index,plan]of planned.entries())await del(ctx,"outfit-plans",plan,"replace-plan-"+index);
+      const created:WorkspaceEntity[]=[];
+      for(const [index,choice]of choices.entries())created.push(await makePlan(ctx,{...choice,date:a.date},"daily-"+index,true));
+      await primary(ctx,created[0]!);
+      const current=await today(ctx,a.date);
+      if(current.primary?.id!==created[0]!.id||!sameIds(current.backups.map(p=>p.id),created.slice(1).map(p=>p.id)))
+        throw new WorkspaceApiError(500,"server","未能读回主计划与两套备选");
+      return {primary:current.primary,backups:current.backups,syncVersion:await rev(ctx)};
+    }
+    case "appendGarmentImage": {
+      const a=UI_WRITE_ARGS.appendGarmentImage.parse(args), stage=ctx.stagedImage;
+      if (!stage) throw new WorkspaceApiError(500,"server","图片上传准备失败");
+      const entity=await row(ctx,"garments",a.garmentId);
+      await check(ctx,"garments",entity,a.expectedRevision);
+      const allowed=new Set(visibleFields("garments",entity));
+      const refs=Object.entries(entity.assetRefs??{}).filter(([field])=>allowed.has(field));
+      const visibleIds=new Set(refs.map(([,ref])=>ref.assetId));
+      if(visibleIds.size>=50) invalid("单品图片数量已达上限");
+      const payload={...entity.payload};
+      if(a.image.provenance?.kind==="ai_generated_outfit")invalid("单品图不能标作AI套装");
+      recordImageProvenance(payload,stage.assetId,a.image.provenance);
+      const metas=Array.isArray(payload.referenceOutfitImages)?payload.referenceOutfitImages.map(m=>({...record(m)})):[];
+      const mutations:WorkspaceAssetMutation[]=[];
+      const field=stage.mutation.fieldName;
+      const addMeta=(name:string,cropBox?:unknown)=>{
+        const now=new Date().toISOString();
+        metas.push({id:name.slice("referenceOutfitImage:".length),assetField:name,createdAt:now,updatedAt:now,...(cropBox===undefined?{}:{cropBox})});
+      };
+      if (a.makePrimary || !refs.length) {
+        // Preserve the old main image as an independently bound reference
+        // BEFORE replacing the main slot, including the existing crop metadata.
+        const oldMain=refs.find(([name])=>name==="imageDataUrl");
+        if(oldMain&&!refs.some(([name,ref])=>name!=="imageDataUrl"&&ref.assetId===oldMain[1].assetId)) {
+          const oldRef="referenceOutfitImage:"+ctx.stepId("preserve-old-primary");
+          mutations.push({kind:"reuse",fieldName:oldRef,assetId:oldMain[1].assetId});
+          addMeta(oldRef,payload.cropBox);
+        }
+        // New uploaded canonical id is known; bind it first, then promote and
+        // remove the temporary reference binding, all in one domain transaction.
+        mutations.push(stage.mutation,{kind:"reuse",fieldName:"imageDataUrl",assetId:stage.assetId},{kind:"remove",fieldName:field});
+        delete payload.cropBox;
+        delete payload.primaryImageAssetId;
+      } else {
+        mutations.push(stage.mutation);
+        addMeta(field);
+      }
+      payload.referenceOutfitImages=metas;
+      committed(await ctx.command.update({resource:"garments",entityId:entity.id,userId:ctx.userId,deviceId:ctx.deviceId,
+        command:{expectedRevision:entity.revision,clientMutationId:stage.commandId,payload,assetMutations:mutations}}));
+      const item=await readItem(ctx,"garments",entity.id);
+      return {item,syncVersion:await rev(ctx)};
+    }
+    case "createOutfit": {
+      const a=UI_WRITE_ARGS.createOutfit.parse(args),stage=ctx.stagedImage;
+      if(a.coverImage&&!stage)throw new WorkspaceApiError(500,"server","套装图片上传准备失败");
+      // UUIDs must resolve to current garments of this exact owner. Do not
+      // accept names/legacy numbers/foreign ids or introduce a second library.
+      for(const garmentId of a.itemIds)await row(ctx,"garments",garmentId);
+      const payload:Dict={name:a.name,activity:a.scene??"",source:a.source,garmentIds:a.itemIds,wornDates:[]};
+      if(stage){
+        const provenance=a.coverImage?.provenance;
+        if(provenance&&(a.source==="ai_generated"?provenance.kind!=="ai_generated_outfit":provenance.kind!=="owner_photo"))
+          invalid("套装封面来源与套装类型不一致");
+        recordImageProvenance(payload,stage.assetId,provenance);
+      }
+      const response=committed(await ctx.command.create({resource:"outfits",userId:ctx.userId,deviceId:ctx.deviceId,
+        command:{clientMutationId:stage?.commandId??ctx.stepId("create-outfit"),payload,assetMutations:stage?[stage.mutation]:[]}}));
+      if(!response.entity)throw new WorkspaceApiError(500,"server","套装写入未返回数据");
+      return {item:await readItem(ctx,"outfits",response.entity.id),syncVersion:await rev(ctx)};
+    }
+    case "setPrimaryImage":
+    case "deleteGarmentImage": {
+      if (!ctx.scopes.includes("images:read")) throw new WorkspaceApiError(403,"auth","授权不包含图片访问");
+      const a = imageArgs.parse(args);
+      const entity = await row(ctx, "garments", a.garmentId);
+      await check(ctx, "garments", entity, a.expectedRevision);
+      const {payload,mutations} = imageMutationPlan(entity,a.assetId,action === "deleteGarmentImage");
+      delete payload.primaryImageAssetId;
+      await update(ctx, "garments", entity, payload, mutations);
+      return { item: await readItem(ctx, "garments", entity.id), syncVersion: await rev(ctx) };
+    }
+    case "adoptRecommendation": {
+      const a = UI_WRITE_ARGS.adoptRecommendation.parse(args);
+      if ((await today(ctx,a.date)).worn) conflict("当天已有实际穿着，请先取消确认");
+      if (a.planId) {
+        const source = await row(ctx,"outfit-plans",a.planId); dateMatches(source,a.date);
+        if (planStatus(source) !== "planned") conflict("只能采用尚未穿着的计划");
+      }
+      // A draft creates a new plan, preserving the old primary as a backup, rather than silently overwriting it.
+      const plan = await makePlan(ctx,a);
+      await primary(ctx,plan);
+      return { plan:await readItem(ctx,"outfit-plans",plan.id),syncVersion:await rev(ctx) };
+    }
+    case "markWorn": {
+      const a = UI_WRITE_ARGS.markWorn.parse(args);
+      let plan = a.planId ? await row(ctx,"outfit-plans",a.planId) : undefined;
+      if (plan) {
+        dateMatches(plan,a.date); await check(ctx,"outfit-plans",plan,a.expectedRevision);
+        if (planStatus(plan) !== "planned") conflict("只能确认计划中的穿搭");
+        const view = await readItem(ctx,"outfit-plans",plan.id) as {itemIds:string[]; outfitId?:string};
+        if (a.outfitId && a.outfitId !== view.outfitId) invalid("套装与已有计划不一致");
+        if (a.garmentIds && !sameIds(a.garmentIds,view.itemIds)) invalid("衣物与已有计划不一致");
+      }
+      if ((await today(ctx,a.date)).worn) conflict("当天已有实际穿着，请先取消确认");
+      if (!plan) {
+        if (a.expectedRevision !== undefined) invalid("没有指定计划，不能检查计划版本");
+        plan = await makePlan(ctx,{date:a.date,title:"当日穿着",itemIds:a.garmentIds,outfitId:a.outfitId});
+        await primary(ctx,plan);
+        plan = await row(ctx,"outfit-plans",plan.id);
+      }
+      // Verify all garments are still owned and active before the canonical wear command.
+      const item = await readItem(ctx,"outfit-plans",plan.id) as {itemIds:string[]};
+      if (!item.itemIds.length) invalid("计划没有可确认的衣物");
+      for (const garmentId of item.itemIds) await row(ctx,"garments",garmentId);
+      await mark(ctx,plan,a.date);
+      const result = await readItem(ctx,"outfit-plans",plan.id) as {status:string};
+      if (result.status !== "worn") throw new WorkspaceApiError(500,"server","实际穿着未能读回确认");
+      return { plan:result,syncVersion:await rev(ctx) };
+    }
+    case "cancelWorn": {
+      const a = UI_WRITE_ARGS.cancelWorn.parse(args);
+      const plan = await row(ctx,"outfit-plans",a.planId); dateMatches(plan,a.date);
+      await check(ctx,"outfit-plans",plan,a.expectedRevision);
+      if (planStatus(plan) !== "worn") conflict("只能取消已确认的穿搭");
+      const view = await readItem(ctx,"outfit-plans",plan.id) as {itemIds:string[]};
+      const outfitId = typeof plan.payload.actualOutfitId === "string" ? plan.payload.actualOutfitId : typeof plan.payload.outfitId === "string" ? plan.payload.outfitId : undefined;
+      const events = await all(ctx,"wear-events",a.date);
+      const overlapping = events.some(e => view.itemIds.includes(String(e.payload.garmentId)) &&
+        (outfitId ? e.payload.sourceOutfitId !== outfitId : e.payload.sourcePlanId !== plan.id));
+      if (overlapping) conflict("当天有其他关联穿着记录，请先在衣橱内处理，以免影响穿着历史");
+      if (outfitId) {
+        const same = (await all(ctx,"outfit-plans",a.date)).filter(p => planStatus(p) === "worn" && (p.payload.outfitId === outfitId || p.payload.actualOutfitId === outfitId));
+        if (same.length !== 1 || !(plan.payload.plannedBeforeWorn || plan.payload.wearOrigin === "planned_confirmed")) conflict("该实际穿搭未关联可恢复的唯一计划，请在衣橱中取消");
+        const outfit = await row(ctx,"outfits",outfitId);
+        committed(await ctx.command.cancelWorn({resource:"outfits",entityId:outfitId,userId:ctx.userId,deviceId:ctx.deviceId,command:{expectedRevision:outfit.revision,clientMutationId:ctx.stepId("cancel"),date:a.date,payload:{}}}));
+      } else {
+        committed(await ctx.command.cancelWorn({resource:"outfit-plans",entityId:plan.id,userId:ctx.userId,deviceId:ctx.deviceId,command:{expectedRevision:plan.revision,clientMutationId:ctx.stepId("cancel"),date:a.date,payload:{}}}));
+      }
+      const result = await readItem(ctx,"outfit-plans",plan.id) as {status:string};
+      if (result.status !== "planned") throw new WorkspaceApiError(500,"server","未能读回已恢复的计划");
+      return { plan:result,syncVersion:await rev(ctx) };
+    }
+    case "swapBackup": {
+      const a = UI_WRITE_ARGS.swapBackup.parse(args);
+      const plan = await row(ctx,"outfit-plans",a.backupPlanId); dateMatches(plan,a.date); await check(ctx,"outfit-plans",plan,a.expectedRevision);
+      if (planStatus(plan) !== "planned" || (await today(ctx,a.date)).worn) conflict("只有尚未确认穿着的备选计划可以切换");
+      await primary(ctx,plan);
+      const result = await today(ctx,a.date);
+      if (result.primary?.id !== plan.id) throw new WorkspaceApiError(500,"server","未能读回主计划");
+      return { primary:result.primary,backups:result.backups,syncVersion:await rev(ctx) };
+    }
+    case "removePlan": {
+      const a = planArgs.parse(args);
+      const plan = await row(ctx,"outfit-plans",a.planId); await check(ctx,"outfit-plans",plan,a.expectedRevision);
+      if (planStatus(plan) === "worn") conflict("请先取消实际穿着，再删除计划");
+      return del(ctx,"outfit-plans",plan);
+    }
+    case "togglePackingItem": {
+      const a = UI_WRITE_ARGS.togglePackingItem.parse(args);
+      const entity = await row(ctx,"trip-plans",a.tripSlug); await check(ctx,"trip-plans",entity,a.expectedRevision);
+      const list = entity.payload.packingChecklist ?? entity.payload.packingChecklistItems;
+      if (!Array.isArray(list)) missing("清单项不存在");
+      const listRecords = (list as unknown[]).map(record);
+      if (listRecords.filter(i=>String(i.id)===a.itemId).length !== 1) missing("清单项不存在或不唯一");
+      const next = listRecords.map(i=>String(i.id)===a.itemId ? {...i,checked:a.checked,updatedAt:new Date().toISOString()} : i);
+      const payload = {...entity.payload,packingChecklist:next,...(Array.isArray(entity.payload.packingChecklistItems)?{packingChecklistItems:next}:{})};
+      await update(ctx,"trip-plans",entity,payload);
+      return { list:await readItem(ctx,"trip-plans",entity.id),syncVersion:await rev(ctx) };
+    }
+    case "setWishlistStatus": {
+      const a = UI_WRITE_ARGS.setWishlistStatus.parse(args);
+      const entity = await row(ctx,"wishlist",a.id); await check(ctx,"wishlist",entity,a.expectedRevision);
+      let createdGarment: unknown;
+      if (a.status === "purchased" && !entity.payload.convertedGarmentId && !entity.payload.purchased) {
+        const loc = await location(ctx);
+        const response = committed(await ctx.command.convertWishlist({entityId:entity.id,userId:ctx.userId,deviceId:ctx.deviceId,command:{expectedRevision:entity.revision,clientMutationId:ctx.stepId("convert"),locationId:loc,payload:{needsReview:entity.payload.needsReview===true},assetMutations:[]}}));
+        if (!response.entity) throw new WorkspaceApiError(500,"server","购买转入未能读回衣物");
+        createdGarment = await readItem(ctx,"garments",response.entity.id);
+      } else {
+        // Changing a wishlist status alone must never delete a converted garment (the native undoPurchase command does).
+        const payload = {...entity.payload,status:a.status === "purchased" ? "interested" : a.status,purchased:a.status === "purchased"};
+        await update(ctx,"wishlist",entity,payload);
+      }
+      return { item:await readItem(ctx,"wishlist",entity.id),...(createdGarment?{createdGarment}:{}),syncVersion:await rev(ctx) };
+    }
+    default: return missing("未知的衣橱写操作");
+  }
+}

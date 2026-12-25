@@ -1,3 +1,5 @@
+import type { GarmentMeasurements } from './utils/measurements';
+export type { GarmentMeasurements } from './utils/measurements';
 import {
   CATEGORY_LABELS,
   COLOR_CATALOG,
@@ -5,7 +7,6 @@ import {
   SEASON_LABELS,
   STYLE_LABELS,
   SUBCATEGORY_LABELS,
-  WISHLIST_STATUS_LABELS,
 } from './generated/catalog';
 
 export type DataMode = 'mock' | 'muse' | 'dot';
@@ -29,12 +30,20 @@ export type OutfitSource = 'ai_generated' | 'real_photo';
 export type PlanRole = 'primary' | 'backup';
 export type PlanStatus = 'planned' | 'worn' | 'skipped';
 
+export interface ImageProvenance {
+  kind: 'official_product' | 'verified_retail' | 'owner_photo' | 'ai_reconstruction' | 'ai_generated_outfit';
+  sourceUrl?: string;
+  note?: string;
+  checkedOn?: string;
+}
+
 export interface ImageRef {
   assetId: string;
   thumbUrl: string;
   originalUrl: string;
   expiresAt: string;
   isPrimary: boolean;
+  provenance?: ImageProvenance;
 }
 
 export interface ClosetLocation {
@@ -52,6 +61,20 @@ export interface GarmentStyleAdvice {
   generatedAt: string;
 }
 
+export type ReviewField = 'category' | 'subcategory' | 'colors' | 'seasons' | 'styles' | 'temperatureRange' | 'material' | 'name' | 'legacy';
+export type ReviewStatus = 'pending' | 'confirmed' | 'corrected' | 'skipped';
+export interface ReviewIssue {
+  field: ReviewField;
+  reason: string;
+  aiJudgment?: string;
+  candidates?: string[];
+  candidateDetails?: {value:string;reason?:string;confidence?:number}[];
+  aiConfidence?: number;
+  prompt?:string;
+  ownerNote?:string;
+  status?: ReviewStatus;
+}
+
 export interface Garment {
   id: string;
   revision: number;
@@ -59,6 +82,8 @@ export interface Garment {
   category: string;
   subcategory?: string;
   colors: ColorInfo;
+  productColorName?: string;
+  productColorCode?: string;
   seasons: string[];
   styles: string[];
   formality?: number;
@@ -66,6 +91,7 @@ export interface Garment {
   temperatureRange?: TemperatureRange;
   material?: string;
   fitNotes?: string;
+  measurements?: GarmentMeasurements;
   notes?: string;
   price?: number;
   productUrl?: string;
@@ -75,15 +101,20 @@ export interface Garment {
   images: ImageRef[];
   aiStyleAdvice?: GarmentStyleAdvice;
   needsReview?: boolean;
+  reviewIssues?: ReviewIssue[];
   createdAt: string;
   updatedAt: string;
 }
 
 export interface GarmentPatch {
+  needsReview?: boolean;
+  reviewIssues?: ReviewIssue[];
   name?: string;
   category?: string;
   subcategory?: string | null;
   colors?: ColorInfo;
+  productColorName?: string | null;
+  productColorCode?: string | null;
   seasons?: string[];
   styles?: string[];
   temperatureRange?: TemperatureRange | null;
@@ -92,11 +123,15 @@ export interface GarmentPatch {
   material?: string | null;
   price?: number | null;
   notes?: string | null;
+  measurements?: GarmentMeasurements | null;
 }
 
 export interface GarmentFilter {
+  needsReview?: boolean;
   query?: string;
   category?: string;
+  subcategory?: string;
+  colorFamily?: string;
   color?: string;
   season?: string;
   status?: GarmentStatus;
@@ -132,6 +167,8 @@ export interface WishlistItem {
   category: string;
   subcategory?: string;
   colors: ColorInfo;
+  productColorName?: string;
+  productColorCode?: string;
   seasons: string[];
   styles: string[];
   temperatureRange?: TemperatureRange;
@@ -152,6 +189,8 @@ export interface WishlistPatch {
   category?: string;
   subcategory?: string | null;
   colors?: ColorInfo;
+  productColorName?: string | null;
+  productColorCode?: string | null;
   seasons?: string[];
   styles?: string[];
   temperatureRange?: TemperatureRange | null;
@@ -210,12 +249,78 @@ export interface PackingList {
   updatedAt: string;
 }
 
+export interface WeatherAttribution {
+  label:string;
+  url:string;
+  sources?:string[];
+  license?:string[];
+}
+export interface WeatherFeelsLikeRange {
+  minC:number;maxC:number;fromLocalTime:'07:00';throughLocalTime:'19:00';sampleCount:13;
+  updatedAt?:string;fetchedAt:string;stale:boolean;attribution:WeatherAttribution;
+}
+export interface WeatherHour {
+  time:string;localTime:string;tempC:number;condition:string;weatherCode:string;
+  feelsLikeC?:number;precipitationProbability?:number;precipitationMm?:number;
+  windSpeedKph?:number;windGustKph?:number;windDirectionDeg?:number;windScale?:string|number;humidity?:number;uvIndex?:number;
+}
+export interface WeatherAirQuality {
+  date:string;city:string;locationId:string;kind:'current'|'daily';
+  standardCode:string;standardName:string;index:number;displayIndex:string;level:string;category:string;
+  color:{red:number;green:number;blue:number;alpha:number};
+  advice?:string;sensitiveAdvice?:string;effect?:string;
+  primaryPollutant?:{code:string;name:string;fullName:string};
+  forecastStartTime?:string;forecastEndTime?:string;attribution:WeatherAttribution;fetchedAt:string;stale:boolean;
+}
+export interface WeatherDetail {
+  date:string;city:string|null;locationId:string|null;timezone?:string|null;
+  availabilityReason:WeatherForecast['availabilityReason'];
+  hours:WeatherHour[];
+  daily?:{sunrise?:string;sunset?:string;uvIndex?:number;precipitationMm?:number;minC?:number;maxC?:number;dayCondition?:string;nightCondition?:string;updatedAt?:string;fetchedAt?:string;stale?:boolean;attribution?:WeatherAttribution};
+  hourlyUpdatedAt?:string;hourlyFetchedAt?:string;hourlyStale?:boolean;
+  airQuality?:WeatherAirQuality;
+  airQualityStatus?:WeatherForecast['availabilityReason'];
+  attribution:WeatherAttribution|null;
+}
+export interface WeatherForecast {
+  date:string;
+  city:string|null;
+  locationId:string|null;
+  locationSource:'travel'|'temporary_override'|'home_city'|'default_city'|null;
+  availabilityReason:'available'|'locationless'|'forecast_out_of_range'|'provider_unavailable'|'insufficient_evidence';
+  dayCondition?:string;
+  nightCondition?:string;
+  dayWeatherCode?:string;
+  nightWeatherCode?:string;
+  minC?:number;
+  maxC?:number;
+  precipitationMm?:number;
+  updatedAt?:string;
+  fetchedAt?:string;
+  stale?:boolean;
+  feelsLikeRange?:WeatherFeelsLikeRange;
+  currentTempC?:number;
+  currentFeelsLikeC?:number;
+  currentCondition?:string;
+  currentWeatherCode?:string;
+  currentUpdatedAt?:string;
+  currentFetchedAt?:string;
+  currentObservedAt?:string;
+  currentStale?:boolean;
+  attribution:WeatherAttribution|null;
+}
 export interface WeatherSummary {
   city: string;
   condition: string;
   tempC: number;
   minC: number;
   maxC: number;
+  locationSource?: 'travel' | 'temporary_override' | 'home_city' | 'default_city' | null;
+  updatedAt?: string;
+  stale?: boolean;
+  feelsLikeC?: number;
+  weatherCode?: string;
+  attribution?: WeatherAttribution | null;
 }
 
 export interface LatestPush {
@@ -231,6 +336,9 @@ export interface LatestPush {
 export interface TodayView {
   date: string;
   weather: WeatherSummary | null;
+  forecast?:WeatherForecast|null;
+  forecastDays?:WeatherForecast[];
+  weatherDetail?:WeatherDetail|null;
   primary: PlanEntry | null;
   backups: PlanEntry[];
   worn: PlanEntry | null;
@@ -303,7 +411,7 @@ export interface ListWishlistResult {
 export interface DataSource {
   readonly mode: DataMode;
   getSyncVersion: () => Promise<SyncVersionResponse>;
-  getToday: (args?: { date?: string }) => Promise<TodayView>;
+  getToday: (args?: { date?: string;includeWeatherDetail?:boolean }) => Promise<TodayView>;
   listGarments: (args?: {
     filter?: GarmentFilter;
     cursor?: string | null;
@@ -462,7 +570,7 @@ export function getGarmentStatusLabel(status: GarmentStatus): string {
 }
 
 export function getWishlistStatusLabel(status: WishlistStatus): string {
-  return WISHLIST_STATUS_LABELS[status] ?? status;
+  return ({interested:"想买",purchased:"已买",rejected:"不考虑",archived:"历史归档"} as const)[status] ?? status;
 }
 
 export function getPrimaryColorValues(colors: ColorInfo): string[] {
@@ -509,11 +617,12 @@ export interface AttributeDraft {
   category: string;
   subcategory: string;
   colors: ColorInfo;
+  productColorName?: string;
+  productColorCode?: string;
   seasons: string[];
   styles: string[];
   minC: string;
   maxC: string;
-  locationId: string;
   status: GarmentStatus;
   material: string;
   price: string;
@@ -526,11 +635,12 @@ export function garmentToDraft(item: Garment): AttributeDraft {
     category: item.category,
     subcategory: item.subcategory ?? '',
     colors: cloneColorInfo(item.colors),
+    productColorName: item.productColorName ?? "",
+    productColorCode: item.productColorCode ?? "",
     seasons: [...item.seasons],
     styles: [...item.styles],
     minC: typeof item.temperatureRange?.minC === 'number' ? String(item.temperatureRange.minC) : '',
     maxC: typeof item.temperatureRange?.maxC === 'number' ? String(item.temperatureRange.maxC) : '',
-    locationId: item.locationId,
     status: item.status,
     material: item.material ?? '',
     price: typeof item.price === 'number' ? String(item.price) : '',
@@ -544,11 +654,12 @@ export function wishlistToDraft(item: WishlistItem): AttributeDraft {
     category: item.category,
     subcategory: item.subcategory ?? '',
     colors: cloneColorInfo(item.colors),
+    productColorName: item.productColorName ?? "",
+    productColorCode: item.productColorCode ?? "",
     seasons: [...item.seasons],
     styles: [...item.styles],
     minC: typeof item.temperatureRange?.minC === 'number' ? String(item.temperatureRange.minC) : '',
     maxC: typeof item.temperatureRange?.maxC === 'number' ? String(item.temperatureRange.maxC) : '',
-    locationId: '',
     status: 'active',
     material: item.material ?? '',
     price: typeof item.price === 'number' ? String(item.price) : '',
@@ -615,6 +726,10 @@ export function buildCommonPatch(initial: AttributeDraft, draft: AttributeDraft)
   if (!sameColorInfo(initial.colors, draft.colors)) {
     patch.colors = cloneColorInfo(draft.colors);
   }
+  for (const key of ["productColorName", "productColorCode"] as const) {
+    const next = (draft[key] ?? "").trim();
+    if (next !== (initial[key] ?? "").trim()) patch[key] = next || null;
+  }
   const initSeasons = [...initial.seasons].sort();
   const nextSeasons = [...draft.seasons].sort();
   if (!sameStringArray(initSeasons, nextSeasons)) patch.seasons = [...draft.seasons];
@@ -644,7 +759,6 @@ export function buildCommonPatch(initial: AttributeDraft, draft: AttributeDraft)
 
 export function buildGarmentPatch(initial: AttributeDraft, draft: AttributeDraft): GarmentPatch {
   const patch: GarmentPatch = { ...buildCommonPatch(initial, draft) };
-  if (draft.locationId !== initial.locationId) patch.locationId = draft.locationId;
   if (draft.status !== initial.status) patch.status = draft.status;
   return patch;
 }

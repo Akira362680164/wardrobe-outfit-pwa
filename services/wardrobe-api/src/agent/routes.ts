@@ -1,8 +1,9 @@
+import { validateInitialGarmentReview } from "../workspace/garment-review.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import sharp from "sharp";
-import { WorkspaceCreateCommandSchema } from "@wardrobe/cloud-contracts";
+import { WorkspaceCreateCommandSchema, GarmentMeasurementsSchema, GarmentReviewIssuesSchema, ImageProvenanceSchema } from "@wardrobe/cloud-contracts";
 import type { SessionService } from "../auth/session.js";
 import { AuthApiError } from "../auth/registrations.js";
 import { AssetApiError, type AssetService } from "../assets/service.js";
@@ -11,8 +12,13 @@ import type { WorkspaceQueryService } from "../workspace/query-service.js";
 import { sendWorkspaceError, WorkspaceApiError } from "../workspace/errors.js";
 import { PersonalAgentGrantService, type AgentScope } from "./grants.js";
 
+import { registerUiRoutes } from "./ui-routes.js";
+import { isUiMcpTool, runUiMcpTool, uiMcpTools, jsonSchema } from "./ui-mcp.js";
+import { validateGarmentMeasurements } from "../workspace/payload-normalizer.js";
+import { AgentWeatherService, type AgentWeatherServiceLike } from "./ui-weather.js";
+
 const ScopeSchema = z.enum(["wardrobe:read", "wardrobe:write", "images:read"]);
-const GrantCreateSchema = z.object({ client: z.literal("muse"), label: z.string().trim().min(1).max(80), scopes: z.array(ScopeSchema).min(1).max(3).default(["wardrobe:read"]) });
+const GrantCreateSchema = z.object({ client: z.enum(["muse", "dot"]), label: z.string().trim().min(1).max(80), scopes: z.array(ScopeSchema).min(1).max(3).default(["wardrobe:read"]) });
 const ActionSchema = z.object({ action: z.string().min(1).max(80), args: z.record(z.unknown()).default({}) });
 const ListArgsSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const IdSchema = z.object({ id: z.string().uuid() });
@@ -22,42 +28,68 @@ const ImageInputSchema = z.object({
   base64: z.string().min(1).max(12 * 1024 * 1024),
   width: z.number().int().positive().max(12000).optional(),
   height: z.number().int().positive().max(12000).optional(),
+  provenance:ImageProvenanceSchema.optional(),
 });
+
+/** Actual catalog used by both authenticated backend discovery and the
+ * statically packaged owner-private Dot Site facade. */
+export function personalAgentMcpTools(scopes:string[]) {
+  const canRead=scopes.includes("wardrobe:read");
+  return [
+          ...(canRead ? [
+            { name: "list_garments", description: "List clothes from the authenticated user's wardrobe.", inputSchema: { type: "object", properties: { cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
+            { name: "get_garment", description: "Read one garment owned by the authenticated user.", inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
+          ] : []),
+          ...(canRead && scopes.includes("wardrobe:write") ? [{ name: "create_garment", description: "Save one garment and optional image to the authenticated user's wardrobe. Optional payload.measurements: only verified actual finished-garment dimensions in cm, from an exact official product chart for the purchased size or owner-measured; omit unknown values; never use a body sizing chart or infer cm from pixels. Confident intake needs no review flag. Use optional payload.reviewIssues only for genuine wardrobe-relevant uncertainty (field, concrete reason, optional judgment/candidates/candidateDetails and genuine AI estimate only where actually provided, pending status). Unknown optional product metadata is not a review issue.", inputSchema: { type: "object", required: ["clientMutationId", "payload"], properties: { clientMutationId: { type: "string", format: "uuid" }, payload: { type: "object", properties: { measurements: jsonSchema(GarmentMeasurementsSchema.nullable()), needsReview:{type:"boolean"},reviewIssues:jsonSchema(GarmentReviewIssuesSchema) }, additionalProperties: true }, image: { type: "object", properties: { mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] }, base64: { type: "string" }, width: { type: "integer" }, height: { type: "integer" }, provenance:jsonSchema(ImageProvenanceSchema) } } } } }] : []),
+          ...uiMcpTools(scopes),
+        ];
+}
 
 export function registerPersonalAgentRoutes(
   app: FastifyInstance,
   grants: PersonalAgentGrantService,
-  session: SessionService,
+  session: SessionService | null,
   query: WorkspaceQueryService,
   command: WorkspaceCommandService,
   assets: AssetService,
+  options: { manageBySession?: boolean; weather?:AgentWeatherServiceLike } = {},
 ) {
-  app.post("/api/agent/grants", async (request, reply) => {
-    try {
-      const owner = await session.authenticate(request.headers.authorization);
-      const body = GrantCreateSchema.parse(request.body);
-      const scopes = body.scopes as AgentScope[];
-      if (!scopes.includes("wardrobe:read")) return reply.code(400).send({ code: "invalid_request", message: "Muse 授权必须包含 wardrobe:read" });
-      const created = await grants.create({ userId: owner.userId, client: body.client, label: body.label, scopes });
-      reply.header("Cache-Control", "no-store");
-      return reply.code(201).send(created);
-    } catch (error) { return authError(reply, error); }
-  });
-  app.get("/api/agent/grants", async (request, reply) => {
-    try {
-      const owner = await session.authenticate(request.headers.authorization);
-      reply.header("Cache-Control", "no-store");
-      return { items: await grants.list(owner.userId) };
-    } catch (error) { return authError(reply, error); }
-  });
-  app.delete("/api/agent/grants/:id", async (request, reply) => {
-    try {
-      const owner = await session.authenticate(request.headers.authorization);
-      const { id } = IdSchema.parse(request.params);
-      if (!await grants.revoke(owner.userId, id)) return reply.code(404).send({ code: "not_found", message: "授权不存在或已撤销" });
-      return { status: "revoked", id };
-    } catch (error) { return authError(reply, error); }
-  });
+  let service:AgentWeatherServiceLike|undefined=options.weather;
+  const weather:AgentWeatherServiceLike={
+    today:(...args)=>(service??=new AgentWeatherService()).today(...args),
+    search:(...args)=>(service??=new AgentWeatherService()).search(...args),
+    set:(...args)=>(service??=new AgentWeatherService()).set(...args),
+  };
+  registerUiRoutes(app, grants, assets, weather);
+  if (options.manageBySession !== false && session) {
+    app.post("/api/agent/grants", async (request, reply) => {
+      try {
+        const owner = await session.authenticate(request.headers.authorization);
+        const body = GrantCreateSchema.parse(request.body);
+        const scopes = body.scopes as AgentScope[];
+        if (!scopes.includes("wardrobe:read")) return reply.code(400).send({ code: "invalid_request", message: "个人授权必须包含 wardrobe:read" });
+        const created = await grants.create({ userId: owner.userId, client: body.client, label: body.label, scopes });
+        reply.header("Cache-Control", "no-store");
+        return reply.code(201).send(created);
+      } catch (error) { return authError(reply, error); }
+    });
+    app.get("/api/agent/grants", async (request, reply) => {
+      try {
+        const owner = await session.authenticate(request.headers.authorization);
+        reply.header("Cache-Control", "no-store");
+        return { items: await grants.list(owner.userId) };
+      } catch (error) { return authError(reply, error); }
+    });
+    app.delete("/api/agent/grants/:id", async (request, reply) => {
+      try {
+        const owner = await session.authenticate(request.headers.authorization);
+        const { id } = IdSchema.parse(request.params);
+        if (!await grants.revoke(owner.userId, id)) return reply.code(404).send({ code: "not_found", message: "授权不存在或已撤销" });
+        return { status: "revoked", id };
+      } catch (error) { return authError(reply, error); }
+    });
+
+  }
 
   app.get("/api/sync-version", async (request, reply) => {
     const grant = await authorize(request.headers.authorization, grants, reply, "wardrobe:read");
@@ -94,6 +126,7 @@ export function registerPersonalAgentRoutes(
   });
 
   app.post("/wardrobe/mcp", { bodyLimit: 18 * 1024 * 1024 }, async (request, reply) => {
+    reply.header("Cache-Control","private, no-store");
     try {
       const grant = await authorize(request.headers.authorization, grants, reply, undefined);
       if (!grant) return;
@@ -102,17 +135,15 @@ export function registerPersonalAgentRoutes(
       if (rpc.method === "initialize") return { jsonrpc: "2.0", id: rpc.id, result: { protocolVersion: "2025-03-26", capabilities: { tools: {} }, serverInfo: { name: "wardrobe-cloud", version: "1.0.0" } } };
       if (rpc.method === "ping") return { jsonrpc: "2.0", id: rpc.id, result: {} };
       if (rpc.method === "tools/list") {
-        const canRead = grant.scopes.includes("wardrobe:read");
-        return { jsonrpc: "2.0", id: rpc.id, result: { tools: [
-          ...(canRead ? [
-            { name: "list_garments", description: "List clothes from the authenticated user's wardrobe.", inputSchema: { type: "object", properties: { cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
-            { name: "get_garment", description: "Read one garment owned by the authenticated user.", inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
-          ] : []),
-          ...(canRead && grant.scopes.includes("wardrobe:write") ? [{ name: "create_garment", description: "Save one garment and optional image to the authenticated user's wardrobe.", inputSchema: { type: "object", required: ["clientMutationId", "payload"], properties: { clientMutationId: { type: "string", format: "uuid" }, payload: { type: "object" }, image: { type: "object", properties: { mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] }, base64: { type: "string" }, width: { type: "integer" }, height: { type: "integer" } } } } } }] : []),
-        ] } };
+        return { jsonrpc: "2.0", id: rpc.id, result: { tools: personalAgentMcpTools(grant.scopes) } };
       }
       if (rpc.method !== "tools/call") return { jsonrpc: "2.0", id: rpc.id, error: { code: -32601, message: "Method not found" } };
       const params = z.object({ name: z.string(), arguments: z.record(z.unknown()).default({}) }).parse(rpc.params ?? {});
+      const mode=request.headers["x-wardrobe-ui-mode"]==="dot"?"dot":"muse";
+      if(isUiMcpTool(params.name)) {
+        const result=await runUiMcpTool(grants,grant,assets,mode,params.name,params.arguments,weather);
+        return {jsonrpc:"2.0",id:rpc.id,result};
+      }
       const context = { userId: grant.userId, grantId: grant.id, grants, query, command, assets };
       const value = await runTool(params.name, params.arguments, grant.scopes, context);
       const content: Array<Record<string, unknown>> = [{ type: "text", text: JSON.stringify(value) }];
@@ -144,6 +175,11 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
     requireScope(scopes, "wardrobe:read");
     requireScope(scopes, "wardrobe:write");
     const input = z.object({ clientMutationId: z.string().uuid(), payload: z.record(z.unknown()), image: ImageInputSchema.optional() }).parse(args);
+    // Reject an invalid or guessed measurement payload before preparing image
+    // assets or recording a mutation. The authoritative workspace also validates.
+    validateGarmentMeasurements(input.payload.measurements);
+    validateInitialGarmentReview(input.payload);
+    if(input.image?.provenance?.kind==="ai_generated_outfit")throw new WorkspaceApiError(422,"invalid_request","单品图不能标作AI套装");
     const mutationId = deriveAgentMutationId(context.grantId, input.clientMutationId);
     let preparedImage: { bytes: Buffer; digest: string; thumbnail: Buffer; thumbnailDigest: string; width: number; height: number; sourceWidth?: number; sourceHeight?: number } | undefined;
     if (input.image) {
@@ -183,7 +219,7 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
     const requestHash = createHash("sha256").update(canonicalJson({
       action: "createGarment",
       payload: input.payload,
-      image: input.image && preparedImage ? { fieldName: input.image.fieldName, mimeType: input.image.mimeType, sha256: preparedImage.digest } : null,
+      image: input.image && preparedImage ? { fieldName: input.image.fieldName, mimeType: input.image.mimeType, sha256: preparedImage.digest,...(input.image.provenance?{provenance:input.image.provenance}:{}) } : null,
     })).digest("hex");
     if (!await context.grants.recordMutation({ grantId: context.grantId, clientMutationId: input.clientMutationId, mutationId, requestHash })) {
       throw new WorkspaceApiError(409, "conflict", "此 clientMutationId 已用于另一份衣物内容");
@@ -192,6 +228,7 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
     if (existing) return existing;
     const deviceId = `agent:${context.grantId}`;
     let assetMutations: Array<{ kind: "create_or_replace"; fieldName: string; temporaryAssetIds: string[] }> = [];
+    const commandPayload={...input.payload};
     if (input.image && preparedImage) {
       const session = await context.assets.createTemporarySession({ userId: context.userId, deviceId, clientMutationId: mutationId, entityType: "garment", slots: [
         { fieldName: input.image.fieldName, variant: "original", sha256: preparedImage.digest, mimeType: input.image.mimeType, sizeBytes: preparedImage.bytes.length, ...(preparedImage.sourceWidth ? { width: preparedImage.sourceWidth } : {}), ...(preparedImage.sourceHeight ? { height: preparedImage.sourceHeight } : {}) },
@@ -204,11 +241,16 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
         await context.assets.uploadTemporary({ sessionId: session.sessionId, assetId: imageAsset.assetId, bytes: variantBytes, mimeType: variantMimeType, userId: context.userId, requestId: context.requestId });
       }
       assetMutations = [{ kind: "create_or_replace", fieldName: input.image.fieldName, temporaryAssetIds: session.assets.map((asset) => asset.assetId) }];
+      if(input.image.provenance){
+        const original=session.assets.find(a=>a.variant==="original");
+        if(!original)throw new WorkspaceApiError(500,"server","图片原图槽缺失");
+        commandPayload.imageProvenanceByAssetId={[original.assetId]:input.image.provenance};
+      }
     }
     if (!await context.grants.isActive(context.userId, context.grantId, ["wardrobe:read", "wardrobe:write"])) {
       throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
     }
-    const commandInput = WorkspaceCreateCommandSchema.parse({ clientMutationId: mutationId, payload: input.payload, assetMutations });
+    const commandInput = WorkspaceCreateCommandSchema.parse({ clientMutationId: mutationId, payload: commandPayload, assetMutations });
     return context.command.create({ resource: "garments", command: commandInput, userId: context.userId, deviceId, requestId: context.requestId });
   }
   requireScope(scopes, "wardrobe:read");
@@ -244,7 +286,7 @@ async function readGarmentImage(value: unknown, context: Context): Promise<{ dat
   for await (const chunk of file.stream) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
-    if (size > 8 * 1024 * 1024) throw new WorkspaceApiError(413, "image_upload", "MCP 单张返回图片上限为 8 MiB");
+    if (size > 6 * 1024 * 1024) throw new WorkspaceApiError(413, "image_upload", "MCP 原工具图片超过内联上限，请使用 getWardrobeImage 分块读取");
     chunks.push(bytes);
   }
   return { data: Buffer.concat(chunks).toString("base64"), mimeType: file.mimeType };

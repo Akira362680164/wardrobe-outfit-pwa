@@ -34,3 +34,5 @@ npm run catalog:agent-wardrobe:check
 - Muse 空间部署与实测清单：[MUSE_INTEGRATION.md](./MUSE_INTEGRATION.md)
 - Dot Site Worker 与部署提示词：[DOT_INTEGRATION.md](./DOT_INTEGRATION.md)
 - 完整架构与字段设计：[../../docs/designs/agent-wardrobe-frontend.md](../../docs/designs/agent-wardrobe-frontend.md)
+
+- 页面 Actions 实现、实测证据与尚需上线验证的边界：[ACTIONS_ACCEPTANCE.md](./ACTIONS_ACCEPTANCE.md)

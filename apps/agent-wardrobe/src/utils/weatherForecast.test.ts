@@ -1,0 +1,32 @@
+import {describe,expect,it} from 'vitest';
+import {addAuthorityDays,weatherCards,collectWeatherAttribution,formatWeatherUpdate,formatWeatherRefresh,matchingCurrentWeather,buildTomorrowPlanPrompt} from './weatherForecast';
+import type {TodayView,WeatherForecast} from '../contract';
+const create=(date:string,city:string,reason:WeatherForecast['availabilityReason']='available'):WeatherForecast=>({date,city,locationId:city,locationSource:'travel',availabilityReason:reason,attribution:{label:'QWeather',url:'https://www.qweather.com',sources:[city],license:['actual fixture license']}});
+const today:TodayView={date:'2026-12-31',weather:{city:'A',condition:'雾',tempC:8,minC:5,maxC:9,updatedAt:'2026-12-31T00:12:00Z'},primary:null,backups:[],worn:null,nextTrip:null,latestPush:null,syncVersion:1,forecastDays:[
+ {...create('2026-12-31','A'),dayCondition:'阴',nightCondition:'小雨',minC:5,maxC:10},
+ {...create('2027-01-01','B'),dayCondition:'晴',nightCondition:'多云',currentTempC:99,precipitationMm:0,updatedAt:'2026-12-31T01:00:00Z'},
+ create('2027-01-02','C','provider_unavailable')
+]};
+describe('authority forecast projection',()=>{
+ it('keeps actual dates cities distinct, never copies current conditions into futures',()=>{
+   expect(addAuthorityDays(today.date,1)).toBe('2027-01-01');expect(addAuthorityDays('2026-02-31',1)).toBe('');
+   const cards=weatherCards(today);expect(cards.map(c=>c.city)).toEqual(['A','B','C']);
+   expect(cards[0].currentTempC).toBe(8);expect(cards[1].currentTempC).toBeUndefined();expect(cards[1].precipitationMm).toBe(0);expect(cards[2].minC).toBeUndefined();
+   expect(weatherCards({...today,forecastDays:undefined})[1].city).toBeNull();
+   expect(formatWeatherUpdate('2026-12-31T00:12:00Z')).toContain('08:12');
+ });
+ it('collects only actual unique provider metadata and includes the exact requested date in the prompt',()=>{
+   expect(collectWeatherAttribution(today)[0].sources).toEqual(['A','B','C']);
+   const text=buildTomorrowPlanPrompt('2027-01-01',today.forecastDays![1]);
+   expect(text).toContain('"city":"B"');expect(text).not.toContain('99');expect(text).toContain('2027-01-01');
+   expect(buildTomorrowPlanPrompt('2027-01-01',today.forecastDays![0])).not.toContain('"city":"A"');
+ });
+});
+
+it('formats real UI refresh as clock only and refuses cross-date or city observations',()=>{
+ expect(formatWeatherRefresh(Date.parse('2026-12-31T00:12:00Z'))).toBe('08:12');
+ expect(formatWeatherRefresh(undefined)).toBeNull();
+ expect(matchingCurrentWeather(today,today.date,'A',today.date)?.tempC).toBe(8);
+ expect(matchingCurrentWeather(today,today.date,'B',today.date)).toBeNull();
+ expect(matchingCurrentWeather({...today,date:'2027-01-01'},'2027-01-01','A',today.date)).toBeNull();
+});

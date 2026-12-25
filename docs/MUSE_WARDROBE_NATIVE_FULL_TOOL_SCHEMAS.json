@@ -1,0 +1,4101 @@
+[
+  {
+    "name": "list_garments",
+    "description": "List clothes from the authenticated user's wardrobe.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "cursor": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100
+        }
+      }
+    }
+  },
+  {
+    "name": "get_garment",
+    "description": "Read one garment owned by the authenticated user.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    }
+  },
+  {
+    "name": "create_garment",
+    "description": "Save one garment and optional image to the authenticated user's wardrobe. Optional payload.measurements: only verified actual finished-garment dimensions in cm, from an exact official product chart for the purchased size or owner-measured; omit unknown values; never use a body sizing chart or infer cm from pixels. Confident intake needs no review flag. Use optional payload.reviewIssues only for genuine wardrobe-relevant uncertainty (field, concrete reason, optional judgment/candidates/candidateDetails and genuine AI estimate only where actually provided, pending status). Unknown optional product metadata is not a review issue.",
+    "inputSchema": {
+      "type": "object",
+      "required": [
+        "clientMutationId",
+        "payload"
+      ],
+      "properties": {
+        "clientMutationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "payload": {
+          "type": "object",
+          "properties": {
+            "measurements": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "sizeLabel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "productCode": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "source": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "official_garment_chart",
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^https:\\/\\/[^\\s]+$"
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "owner_measured",
+                              "type": "string"
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "dimensionsCm": {
+                      "type": "object",
+                      "properties": {
+                        "garmentLength": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 220
+                        },
+                        "shoulderWidth": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 100
+                        },
+                        "chestCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "chestFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "sleeveLength": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 130
+                        },
+                        "waistCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "waistFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "hipCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "hipFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "pantsOutseam": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 180
+                        },
+                        "pantsInseam": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 160
+                        },
+                        "skirtLength": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 180
+                        },
+                        "shoeInsoleLength": {
+                          "type": "number",
+                          "minimum": 7,
+                          "maximum": 50
+                        },
+                        "shoeOutsoleLength": {
+                          "type": "number",
+                          "minimum": 7,
+                          "maximum": 55
+                        },
+                        "shoeWidth": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 30
+                        },
+                        "bootShaftHeight": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "heelHeight": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 25
+                        },
+                        "bagWidth": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 150
+                        },
+                        "bagHeight": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 150
+                        },
+                        "bagDepth": {
+                          "type": "number",
+                          "minimum": 0.2,
+                          "maximum": 100
+                        },
+                        "strapLength": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 300
+                        },
+                        "hatInnerCircumference": {
+                          "type": "number",
+                          "minimum": 15,
+                          "maximum": 110
+                        },
+                        "accessoryLength": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 300
+                        },
+                        "accessoryWidth": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 150
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "dimensionsCm"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "needsReview": {
+              "type": "boolean"
+            },
+            "reviewIssues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "enum": [
+                      "category",
+                      "subcategory",
+                      "colors",
+                      "seasons",
+                      "styles",
+                      "temperatureRange",
+                      "material",
+                      "name",
+                      "legacy"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "aiJudgment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "candidates": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 8
+                  },
+                  "candidateDetails": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 8
+                  },
+                  "aiConfidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "ownerNote": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "confirmed",
+                      "corrected",
+                      "skipped"
+                    ],
+                    "default": "pending"
+                  }
+                },
+                "required": [
+                  "field",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 9
+            }
+          },
+          "additionalProperties": true
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "mimeType": {
+              "type": "string",
+              "enum": [
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+              ]
+            },
+            "base64": {
+              "type": "string"
+            },
+            "width": {
+              "type": "integer"
+            },
+            "height": {
+              "type": "integer"
+            },
+            "provenance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "official_product",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "verified_retail",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "owner_photo",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_reconstruction",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_generated_outfit",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  {
+    "name": "getConnectionStatus",
+    "description": "Check private owner authorization and server sync version.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getSyncVersion",
+    "description": "Read the authoritative monotonic business syncVersion. Compare before and after a multi-call cache refresh; retry if changed.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getToday",
+    "description": "Read wardrobe plans, confirmed wear, next trip, QWeather city and actual daily forecast for the selected date (date is optional; Asia/Shanghai). The actual day also returns three independently city-resolved forecastDays (today/tomorrow/day after tomorrow); current temperatures are today only. Future cards may include real 07:00–19:00 hourly feelsLikeRange when all 13 points exist. Set includeWeatherDetail=true for exact local date hourly forecasts and actual daily details; missing fields are unknown. The optional detail independently returns local-standard AQI current for today or daily forecast for future dates where available. Never infer missing forecast data. Weather changes independently of business syncVersion; refresh getToday even if syncVersion stays unchanged. Includes weatherLocationSettings.dateOverrides with independent revisions for requested date and three authority dates, even when empty. Explicit date overrides take priority over travel, then the old temporary/home/default fallback.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "includeWeatherDetail": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listGarments",
+    "description": "List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion and stats. Use optional filter.needsReview for the genuine outstanding review queue.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "category": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "subcategory": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "colorFamily": {
+              "type": "string",
+              "enum": [
+                "neutral",
+                "earth",
+                "red",
+                "pink",
+                "orange",
+                "yellow",
+                "green",
+                "blue",
+                "purple",
+                "metallic"
+              ]
+            },
+            "color": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "season": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "laundry",
+                "repair",
+                "archived"
+              ]
+            },
+            "locationId": {
+              "type": "string",
+              "maxLength": 256
+            },
+            "needsReview": {
+              "type": "boolean"
+            }
+          },
+          "additionalProperties": false
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^(0|[1-9]\\d{0,7})$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1000,
+          "default": 100
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getGarment",
+    "description": "Read one garment DTO by its business UUID, including available entity-bound images, optional verified finished-garment measurements (cm), and actual reviewIssues (legacy unknown reason remains explicit).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listLocations",
+    "description": "Read owner storage locations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listOutfits",
+    "description": "Read owner outfits filtered by source.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "source": {
+          "type": "string",
+          "enum": [
+            "all",
+            "real_photo",
+            "ai_generated"
+          ],
+          "default": "all"
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getOutfit",
+    "description": "Read one outfit DTO by UUID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listPlans",
+    "description": "Read planned and confirmed outfits in a calendar month (YYYY-MM).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "month": {
+          "type": "string",
+          "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+        }
+      },
+      "required": [
+        "month"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listPackingLists",
+    "description": "Read owner packing lists.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getPackingList",
+    "description": "Read one trip packing list by tripSlug UUID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tripSlug": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "tripSlug"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listWishlist",
+    "description": "Read wishlist items filtered by purchase status or assessment verdict.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "filter": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "interested",
+                "rejected",
+                "archived",
+                "purchased"
+              ]
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "worth_buying",
+                "consider",
+                "not_recommended",
+                "unknown"
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getWishlistItem",
+    "description": "Read one wishlist item DTO by UUID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "updateGarment",
+    "description": "Patch a garment with its current expectedRevision; use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "tops",
+                "pants",
+                "skirts",
+                "one_piece",
+                "shoes",
+                "bags",
+                "hats",
+                "jewelry",
+                "accessories"
+              ]
+            },
+            "subcategory": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colors": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "single",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "string",
+                      "enum": [
+                        "黑",
+                        "白",
+                        "灰",
+                        "米白",
+                        "米",
+                        "卡其",
+                        "棕",
+                        "蓝",
+                        "牛仔蓝",
+                        "绿",
+                        "红",
+                        "粉",
+                        "深灰",
+                        "杏",
+                        "驼",
+                        "咖啡",
+                        "酒红",
+                        "橙",
+                        "黄",
+                        "天蓝",
+                        "藏青",
+                        "橄榄绿",
+                        "墨绿",
+                        "紫",
+                        "金",
+                        "银",
+                        "浅灰",
+                        "奶油黄",
+                        "橘粉",
+                        "玫红",
+                        "砖红",
+                        "珊瑚红",
+                        "草莓红",
+                        "薄荷绿",
+                        "鼠尾草绿",
+                        "青",
+                        "宝蓝",
+                        "雾蓝",
+                        "钢铁蓝",
+                        "薰衣草紫",
+                        "铜"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primary"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "main_with_accent",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "string",
+                      "enum": [
+                        "黑",
+                        "白",
+                        "灰",
+                        "米白",
+                        "米",
+                        "卡其",
+                        "棕",
+                        "蓝",
+                        "牛仔蓝",
+                        "绿",
+                        "红",
+                        "粉",
+                        "深灰",
+                        "杏",
+                        "驼",
+                        "咖啡",
+                        "酒红",
+                        "橙",
+                        "黄",
+                        "天蓝",
+                        "藏青",
+                        "橄榄绿",
+                        "墨绿",
+                        "紫",
+                        "金",
+                        "银",
+                        "浅灰",
+                        "奶油黄",
+                        "橘粉",
+                        "玫红",
+                        "砖红",
+                        "珊瑚红",
+                        "草莓红",
+                        "薄荷绿",
+                        "鼠尾草绿",
+                        "青",
+                        "宝蓝",
+                        "雾蓝",
+                        "钢铁蓝",
+                        "薰衣草紫",
+                        "铜"
+                      ]
+                    },
+                    "accents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "黑",
+                          "白",
+                          "灰",
+                          "米白",
+                          "米",
+                          "卡其",
+                          "棕",
+                          "蓝",
+                          "牛仔蓝",
+                          "绿",
+                          "红",
+                          "粉",
+                          "深灰",
+                          "杏",
+                          "驼",
+                          "咖啡",
+                          "酒红",
+                          "橙",
+                          "黄",
+                          "天蓝",
+                          "藏青",
+                          "橄榄绿",
+                          "墨绿",
+                          "紫",
+                          "金",
+                          "银",
+                          "浅灰",
+                          "奶油黄",
+                          "橘粉",
+                          "玫红",
+                          "砖红",
+                          "珊瑚红",
+                          "草莓红",
+                          "薄荷绿",
+                          "鼠尾草绿",
+                          "青",
+                          "宝蓝",
+                          "雾蓝",
+                          "钢铁蓝",
+                          "薰衣草紫",
+                          "铜"
+                        ]
+                      },
+                      "minItems": 1,
+                      "maxItems": 8
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primary",
+                    "accents"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "multicolor",
+                      "type": "string"
+                    },
+                    "primaries": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "黑",
+                          "白",
+                          "灰",
+                          "米白",
+                          "米",
+                          "卡其",
+                          "棕",
+                          "蓝",
+                          "牛仔蓝",
+                          "绿",
+                          "红",
+                          "粉",
+                          "深灰",
+                          "杏",
+                          "驼",
+                          "咖啡",
+                          "酒红",
+                          "橙",
+                          "黄",
+                          "天蓝",
+                          "藏青",
+                          "橄榄绿",
+                          "墨绿",
+                          "紫",
+                          "金",
+                          "银",
+                          "浅灰",
+                          "奶油黄",
+                          "橘粉",
+                          "玫红",
+                          "砖红",
+                          "珊瑚红",
+                          "草莓红",
+                          "薄荷绿",
+                          "鼠尾草绿",
+                          "青",
+                          "宝蓝",
+                          "雾蓝",
+                          "钢铁蓝",
+                          "薰衣草紫",
+                          "铜"
+                        ]
+                      },
+                      "minItems": 2,
+                      "maxItems": 8
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primaries"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "productColorName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "productColorCode": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "seasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "maxItems": 30
+            },
+            "styles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "maxItems": 30
+            },
+            "temperatureRange": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "minC": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "maxC": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "material": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "locationId": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "active",
+                "laundry",
+                "repair",
+                "archived"
+              ]
+            },
+            "measurements": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "sizeLabel": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 80
+                    },
+                    "productCode": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 160
+                    },
+                    "source": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "official_garment_chart",
+                              "type": "string"
+                            },
+                            "url": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^https:\\/\\/[^\\s]+$"
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "url"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "owner_measured",
+                              "type": "string"
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            },
+                            "notes": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "dimensionsCm": {
+                      "type": "object",
+                      "properties": {
+                        "garmentLength": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 220
+                        },
+                        "shoulderWidth": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 100
+                        },
+                        "chestCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "chestFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "sleeveLength": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 130
+                        },
+                        "waistCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "waistFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "hipCircumference": {
+                          "type": "number",
+                          "minimum": 20,
+                          "maximum": 260
+                        },
+                        "hipFlatWidth": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 130
+                        },
+                        "pantsOutseam": {
+                          "type": "number",
+                          "minimum": 10,
+                          "maximum": 180
+                        },
+                        "pantsInseam": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 160
+                        },
+                        "skirtLength": {
+                          "type": "number",
+                          "minimum": 8,
+                          "maximum": 180
+                        },
+                        "shoeInsoleLength": {
+                          "type": "number",
+                          "minimum": 7,
+                          "maximum": 50
+                        },
+                        "shoeOutsoleLength": {
+                          "type": "number",
+                          "minimum": 7,
+                          "maximum": 55
+                        },
+                        "shoeWidth": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 30
+                        },
+                        "bootShaftHeight": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 100
+                        },
+                        "heelHeight": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 25
+                        },
+                        "bagWidth": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 150
+                        },
+                        "bagHeight": {
+                          "type": "number",
+                          "minimum": 1,
+                          "maximum": 150
+                        },
+                        "bagDepth": {
+                          "type": "number",
+                          "minimum": 0.2,
+                          "maximum": 100
+                        },
+                        "strapLength": {
+                          "type": "number",
+                          "minimum": 2,
+                          "maximum": 300
+                        },
+                        "hatInnerCircumference": {
+                          "type": "number",
+                          "minimum": 15,
+                          "maximum": 110
+                        },
+                        "accessoryLength": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 300
+                        },
+                        "accessoryWidth": {
+                          "type": "number",
+                          "minimum": 0.1,
+                          "maximum": 150
+                        }
+                      },
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "source",
+                    "dimensionsCm"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "needsReview": {
+              "type": "boolean"
+            },
+            "reviewIssues": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "enum": [
+                      "category",
+                      "subcategory",
+                      "colors",
+                      "seasons",
+                      "styles",
+                      "temperatureRange",
+                      "material",
+                      "name",
+                      "legacy"
+                    ]
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "prompt": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "aiJudgment": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "candidates": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 200
+                    },
+                    "maxItems": 8
+                  },
+                  "candidateDetails": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "reason": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 500
+                        },
+                        "confidence": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "value"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 8
+                  },
+                  "aiConfidence": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "ownerNote": {
+                    "type": "string",
+                    "maxLength": 500
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "confirmed",
+                      "corrected",
+                      "skipped"
+                    ],
+                    "default": "pending"
+                  }
+                },
+                "required": [
+                  "field",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 9
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "updateWishlistItem",
+    "description": "Update wishlist item attributes at its current revision, including valid garment category/subcategory combinations.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "tops",
+                "pants",
+                "skirts",
+                "one_piece",
+                "shoes",
+                "bags",
+                "hats",
+                "jewelry",
+                "accessories"
+              ]
+            },
+            "subcategory": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "colors": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "single",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "string",
+                      "enum": [
+                        "黑",
+                        "白",
+                        "灰",
+                        "米白",
+                        "米",
+                        "卡其",
+                        "棕",
+                        "蓝",
+                        "牛仔蓝",
+                        "绿",
+                        "红",
+                        "粉",
+                        "深灰",
+                        "杏",
+                        "驼",
+                        "咖啡",
+                        "酒红",
+                        "橙",
+                        "黄",
+                        "天蓝",
+                        "藏青",
+                        "橄榄绿",
+                        "墨绿",
+                        "紫",
+                        "金",
+                        "银",
+                        "浅灰",
+                        "奶油黄",
+                        "橘粉",
+                        "玫红",
+                        "砖红",
+                        "珊瑚红",
+                        "草莓红",
+                        "薄荷绿",
+                        "鼠尾草绿",
+                        "青",
+                        "宝蓝",
+                        "雾蓝",
+                        "钢铁蓝",
+                        "薰衣草紫",
+                        "铜"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primary"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "main_with_accent",
+                      "type": "string"
+                    },
+                    "primary": {
+                      "type": "string",
+                      "enum": [
+                        "黑",
+                        "白",
+                        "灰",
+                        "米白",
+                        "米",
+                        "卡其",
+                        "棕",
+                        "蓝",
+                        "牛仔蓝",
+                        "绿",
+                        "红",
+                        "粉",
+                        "深灰",
+                        "杏",
+                        "驼",
+                        "咖啡",
+                        "酒红",
+                        "橙",
+                        "黄",
+                        "天蓝",
+                        "藏青",
+                        "橄榄绿",
+                        "墨绿",
+                        "紫",
+                        "金",
+                        "银",
+                        "浅灰",
+                        "奶油黄",
+                        "橘粉",
+                        "玫红",
+                        "砖红",
+                        "珊瑚红",
+                        "草莓红",
+                        "薄荷绿",
+                        "鼠尾草绿",
+                        "青",
+                        "宝蓝",
+                        "雾蓝",
+                        "钢铁蓝",
+                        "薰衣草紫",
+                        "铜"
+                      ]
+                    },
+                    "accents": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "黑",
+                          "白",
+                          "灰",
+                          "米白",
+                          "米",
+                          "卡其",
+                          "棕",
+                          "蓝",
+                          "牛仔蓝",
+                          "绿",
+                          "红",
+                          "粉",
+                          "深灰",
+                          "杏",
+                          "驼",
+                          "咖啡",
+                          "酒红",
+                          "橙",
+                          "黄",
+                          "天蓝",
+                          "藏青",
+                          "橄榄绿",
+                          "墨绿",
+                          "紫",
+                          "金",
+                          "银",
+                          "浅灰",
+                          "奶油黄",
+                          "橘粉",
+                          "玫红",
+                          "砖红",
+                          "珊瑚红",
+                          "草莓红",
+                          "薄荷绿",
+                          "鼠尾草绿",
+                          "青",
+                          "宝蓝",
+                          "雾蓝",
+                          "钢铁蓝",
+                          "薰衣草紫",
+                          "铜"
+                        ]
+                      },
+                      "minItems": 1,
+                      "maxItems": 8
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primary",
+                    "accents"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "mode": {
+                      "const": "multicolor",
+                      "type": "string"
+                    },
+                    "primaries": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "黑",
+                          "白",
+                          "灰",
+                          "米白",
+                          "米",
+                          "卡其",
+                          "棕",
+                          "蓝",
+                          "牛仔蓝",
+                          "绿",
+                          "红",
+                          "粉",
+                          "深灰",
+                          "杏",
+                          "驼",
+                          "咖啡",
+                          "酒红",
+                          "橙",
+                          "黄",
+                          "天蓝",
+                          "藏青",
+                          "橄榄绿",
+                          "墨绿",
+                          "紫",
+                          "金",
+                          "银",
+                          "浅灰",
+                          "奶油黄",
+                          "橘粉",
+                          "玫红",
+                          "砖红",
+                          "珊瑚红",
+                          "草莓红",
+                          "薄荷绿",
+                          "鼠尾草绿",
+                          "青",
+                          "宝蓝",
+                          "雾蓝",
+                          "钢铁蓝",
+                          "薰衣草紫",
+                          "铜"
+                        ]
+                      },
+                      "minItems": 2,
+                      "maxItems": 8
+                    }
+                  },
+                  "required": [
+                    "mode",
+                    "primaries"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            "productColorName": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "productColorCode": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "seasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "maxItems": 30
+            },
+            "styles": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "maxItems": 30
+            },
+            "temperatureRange": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "minC": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    },
+                    "maxC": {
+                      "type": "number",
+                      "minimum": -100,
+                      "maximum": 100
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "material": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 300
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "price": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100000000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "notes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 4000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "assessment": {
+              "type": "object",
+              "properties": {
+                "score": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 100
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "worth_buying",
+                    "consider",
+                    "not_recommended",
+                    "unknown"
+                  ]
+                },
+                "summary": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1000
+                },
+                "matchReasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "maxItems": 20,
+                  "default": []
+                },
+                "conflictReasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500
+                  },
+                  "maxItems": 20,
+                  "default": []
+                },
+                "similarOwnedItemIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "maxItems": 100,
+                  "default": []
+                },
+                "suggestedOutfits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "title": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "itemIds": {
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "minItems": 1,
+                        "maxItems": 50
+                      },
+                      "reason": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 600
+                      }
+                    },
+                    "required": [
+                      "title",
+                      "itemIds",
+                      "reason"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 10,
+                  "default": []
+                }
+              },
+              "required": [
+                "verdict",
+                "summary"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "updateOutfit",
+    "description": "Update one outfit's name or scene at its current revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "scene": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deleteGarment",
+    "description": "Delete a garment at the requested expectedRevision. The same mutation ID replays the original receipt.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deleteWishlistItem",
+    "description": "Delete a wishlist item at its current revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deleteOutfit",
+    "description": "Delete one outfit at its current revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "setPrimaryImage",
+    "description": "Change which existing garment image is primary; requires owned, visible image asset and current revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "garmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "garmentId",
+        "assetId",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deleteGarmentImage",
+    "description": "Remove an existing garment image; requires owned, visible image asset and current revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "garmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "garmentId",
+        "assetId",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "appendGarmentImage",
+    "description": "Append one verified original JPEG/PNG/WebP image (8 MiB max, standard base64) to an existing owned garment at its expectedRevision. makePrimary=true promotes the new image without deleting the previous primary or other images; false leaves current primary unchanged. Retry identical clientMutationId for the same action.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "garmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "makePrimary": {
+          "type": "boolean",
+          "default": false
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "mimeType": {
+              "type": "string",
+              "enum": [
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+              ]
+            },
+            "base64": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 11184812
+            },
+            "provenance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "official_product",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "verified_retail",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "owner_photo",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_reconstruction",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_generated_outfit",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "mimeType",
+            "base64"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "garmentId",
+        "expectedRevision",
+        "clientMutationId",
+        "image"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "createOutfit",
+    "description": "Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage (8 MiB max, standard base64). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "source": {
+          "type": "string",
+          "enum": [
+            "ai_generated",
+            "real_photo"
+          ]
+        },
+        "itemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "coverImage": {
+          "type": "object",
+          "properties": {
+            "mimeType": {
+              "type": "string",
+              "enum": [
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+              ]
+            },
+            "base64": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 11184812
+            },
+            "provenance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "official_product",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "verified_retail",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "owner_photo",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_reconstruction",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_generated_outfit",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "mimeType",
+            "base64"
+          ],
+          "additionalProperties": false
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "name",
+        "source",
+        "itemIds",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "createWishlistItem",
+    "description": "Save a new own wishlist item with verified category/colors/optional attributes and public product URL, optional owner-linked assessment and optional original image up to 8 MiB. Starts interested; setWishlistStatus purchased converts once without requiring a storage location. Same clientMutationId replays.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "tops",
+            "pants",
+            "skirts",
+            "one_piece",
+            "shoes",
+            "bags",
+            "hats",
+            "jewelry",
+            "accessories"
+          ]
+        },
+        "subcategory": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 100
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "colors": {
+          "oneOf": [
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "const": "single",
+                  "type": "string"
+                },
+                "primary": {
+                  "type": "string",
+                  "enum": [
+                    "黑",
+                    "白",
+                    "灰",
+                    "米白",
+                    "米",
+                    "卡其",
+                    "棕",
+                    "蓝",
+                    "牛仔蓝",
+                    "绿",
+                    "红",
+                    "粉",
+                    "深灰",
+                    "杏",
+                    "驼",
+                    "咖啡",
+                    "酒红",
+                    "橙",
+                    "黄",
+                    "天蓝",
+                    "藏青",
+                    "橄榄绿",
+                    "墨绿",
+                    "紫",
+                    "金",
+                    "银",
+                    "浅灰",
+                    "奶油黄",
+                    "橘粉",
+                    "玫红",
+                    "砖红",
+                    "珊瑚红",
+                    "草莓红",
+                    "薄荷绿",
+                    "鼠尾草绿",
+                    "青",
+                    "宝蓝",
+                    "雾蓝",
+                    "钢铁蓝",
+                    "薰衣草紫",
+                    "铜"
+                  ]
+                }
+              },
+              "required": [
+                "mode",
+                "primary"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "const": "main_with_accent",
+                  "type": "string"
+                },
+                "primary": {
+                  "type": "string",
+                  "enum": [
+                    "黑",
+                    "白",
+                    "灰",
+                    "米白",
+                    "米",
+                    "卡其",
+                    "棕",
+                    "蓝",
+                    "牛仔蓝",
+                    "绿",
+                    "红",
+                    "粉",
+                    "深灰",
+                    "杏",
+                    "驼",
+                    "咖啡",
+                    "酒红",
+                    "橙",
+                    "黄",
+                    "天蓝",
+                    "藏青",
+                    "橄榄绿",
+                    "墨绿",
+                    "紫",
+                    "金",
+                    "银",
+                    "浅灰",
+                    "奶油黄",
+                    "橘粉",
+                    "玫红",
+                    "砖红",
+                    "珊瑚红",
+                    "草莓红",
+                    "薄荷绿",
+                    "鼠尾草绿",
+                    "青",
+                    "宝蓝",
+                    "雾蓝",
+                    "钢铁蓝",
+                    "薰衣草紫",
+                    "铜"
+                  ]
+                },
+                "accents": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "黑",
+                      "白",
+                      "灰",
+                      "米白",
+                      "米",
+                      "卡其",
+                      "棕",
+                      "蓝",
+                      "牛仔蓝",
+                      "绿",
+                      "红",
+                      "粉",
+                      "深灰",
+                      "杏",
+                      "驼",
+                      "咖啡",
+                      "酒红",
+                      "橙",
+                      "黄",
+                      "天蓝",
+                      "藏青",
+                      "橄榄绿",
+                      "墨绿",
+                      "紫",
+                      "金",
+                      "银",
+                      "浅灰",
+                      "奶油黄",
+                      "橘粉",
+                      "玫红",
+                      "砖红",
+                      "珊瑚红",
+                      "草莓红",
+                      "薄荷绿",
+                      "鼠尾草绿",
+                      "青",
+                      "宝蓝",
+                      "雾蓝",
+                      "钢铁蓝",
+                      "薰衣草紫",
+                      "铜"
+                    ]
+                  },
+                  "minItems": 1,
+                  "maxItems": 8
+                }
+              },
+              "required": [
+                "mode",
+                "primary",
+                "accents"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "const": "multicolor",
+                  "type": "string"
+                },
+                "primaries": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "黑",
+                      "白",
+                      "灰",
+                      "米白",
+                      "米",
+                      "卡其",
+                      "棕",
+                      "蓝",
+                      "牛仔蓝",
+                      "绿",
+                      "红",
+                      "粉",
+                      "深灰",
+                      "杏",
+                      "驼",
+                      "咖啡",
+                      "酒红",
+                      "橙",
+                      "黄",
+                      "天蓝",
+                      "藏青",
+                      "橄榄绿",
+                      "墨绿",
+                      "紫",
+                      "金",
+                      "银",
+                      "浅灰",
+                      "奶油黄",
+                      "橘粉",
+                      "玫红",
+                      "砖红",
+                      "珊瑚红",
+                      "草莓红",
+                      "薄荷绿",
+                      "鼠尾草绿",
+                      "青",
+                      "宝蓝",
+                      "雾蓝",
+                      "钢铁蓝",
+                      "薰衣草紫",
+                      "铜"
+                    ]
+                  },
+                  "minItems": 2,
+                  "maxItems": 8
+                }
+              },
+              "required": [
+                "mode",
+                "primaries"
+              ],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "productColorName": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "productColorCode": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "seasons": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 30
+        },
+        "styles": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "maxItems": 30
+        },
+        "temperatureRange": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "minC": {
+                  "type": "number",
+                  "minimum": -100,
+                  "maximum": 100
+                },
+                "maxC": {
+                  "type": "number",
+                  "minimum": -100,
+                  "maximum": 100
+                }
+              },
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "material": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 300
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "price": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100000000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "notes": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 4000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "productUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https:\\/\\/[^\\s]+$"
+        },
+        "assessment": {
+          "type": "object",
+          "properties": {
+            "score": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            },
+            "verdict": {
+              "type": "string",
+              "enum": [
+                "worth_buying",
+                "consider",
+                "not_recommended",
+                "unknown"
+              ]
+            },
+            "summary": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 1000
+            },
+            "matchReasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "maxItems": 20,
+              "default": []
+            },
+            "conflictReasons": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 500
+              },
+              "maxItems": 20,
+              "default": []
+            },
+            "similarOwnedItemIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 100,
+              "default": []
+            },
+            "suggestedOutfits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "itemIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "minItems": 1,
+                    "maxItems": 50
+                  },
+                  "reason": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 600
+                  }
+                },
+                "required": [
+                  "title",
+                  "itemIds",
+                  "reason"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 10,
+              "default": []
+            }
+          },
+          "required": [
+            "verdict",
+            "summary"
+          ],
+          "additionalProperties": false
+        },
+        "image": {
+          "type": "object",
+          "properties": {
+            "mimeType": {
+              "type": "string",
+              "enum": [
+                "image/jpeg",
+                "image/png",
+                "image/webp"
+              ]
+            },
+            "base64": {
+              "type": "string",
+              "minLength": 4,
+              "maxLength": 11184812
+            },
+            "provenance": {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "official_product",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "verified_retail",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "owner_photo",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_reconstruction",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_generated_outfit",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
+          "required": [
+            "mimeType",
+            "base64"
+          ],
+          "additionalProperties": false
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "name",
+        "category",
+        "colors",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "upsertPackingList",
+    "description": "Create a private trip packing list (title/startDate/endDate; omit tripSlug/revision) or update an existing owner trip by tripSlug and expectedRevision. Items are incremental upserts; omit id for new item, existing id for edit. Omitted checked preserves prior check state. Explicit removeItemIds is the ONLY removal. Linked garmentId must be an owned UUID. No real travel booking.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tripSlug": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "startDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "endDate": {
+          "type": "string",
+          "format": "date"
+        },
+        "locationSummary": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "garmentId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "label": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "dateKeys": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "maxItems": 60
+              },
+              "category": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "maxLength": 100
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "checked": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "maxItems": 300,
+          "default": []
+        },
+        "removeItemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "maxItems": 300,
+          "default": []
+        }
+      },
+      "required": [
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "setDailyRecommendations",
+    "description": "Atomically save one primary and exactly two distinct backup outfits for a date, using verified owned garment UUIDs and optional saved outfitIds. Supply the complete set of existing planned {planId,expectedRevision} from getToday and replaceExisting=true only with authority to replace old unconfirmed plans. Reject if wear is already recorded; never touch confirmed history. One stable mutation ID.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "primary": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "scene": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "itemIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "uniqueItems": true
+            },
+            "outfitId": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "required": [
+            "title",
+            "itemIds"
+          ],
+          "additionalProperties": false
+        },
+        "backups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "scene": {
+                "type": "string",
+                "maxLength": 200
+              },
+              "itemIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "minItems": 1,
+                "maxItems": 50,
+                "uniqueItems": true
+              },
+              "outfitId": {
+                "type": "string",
+                "format": "uuid"
+              }
+            },
+            "required": [
+              "title",
+              "itemIds"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "expectedPlans": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "planId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "expectedRevision": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              }
+            },
+            "required": [
+              "planId",
+              "expectedRevision"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 100
+        },
+        "replaceExisting": {
+          "type": "boolean",
+          "default": false
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "date",
+        "primary",
+        "backups",
+        "expectedPlans",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "adoptRecommendation",
+    "description": "Adopt a recommendation as the primary plan for date; itemIds must be unique, existing garment UUIDs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "scene": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "itemIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "outfitId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "date",
+        "title",
+        "itemIds",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "markWorn",
+    "description": "Record actual wear for a date; use an existing planId and its expectedRevision, or provide garments/outfit for a new plan.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "garmentIds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "minItems": 1,
+          "maxItems": 50,
+          "uniqueItems": true
+        },
+        "outfitId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "date",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "cancelWorn",
+    "description": "Cancel a confirmed wear and restore its plan, checking plan revision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "date": {
+          "type": "string",
+          "format": "date"
+        }
+      },
+      "required": [
+        "planId",
+        "expectedRevision",
+        "clientMutationId",
+        "date"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "swapBackup",
+    "description": "Promote an existing backup plan for this date; pass its current expectedRevision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string",
+          "format": "date"
+        },
+        "backupPlanId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "date",
+        "backupPlanId",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "removePlan",
+    "description": "Delete a plan at its current revision; cancel actual wear before deleting a worn plan.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "planId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "planId",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "togglePackingItem",
+    "description": "Set a single packing checklist item to checked/unchecked on the requested trip and expectedRevision.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tripSlug": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "itemId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "checked": {
+          "type": "boolean"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "tripSlug",
+        "itemId",
+        "checked",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "setWishlistStatus",
+    "description": "Set wishlist status at current revision; purchased converts to an owned garment once without asking for a storage location; keeps compatibility defaults and existing data.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "interested",
+            "rejected",
+            "archived",
+            "purchased"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "expectedRevision",
+        "clientMutationId",
+        "status"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "searchWeatherLocations",
+    "description": "Search QWeather city choices by name. Use the returned locationId when the owner confirms a city.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "q": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        }
+      },
+      "required": [
+        "q"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "setWeatherLocation",
+    "description": "Set or clear this owner’s explicitly selected city for one exact YYYY-MM-DD date (kind=date_override and date required). Always use date_override for today alone, tomorrow alone, day after tomorrow, or a named date; read that date’s independent dateOverrides revision via getToday. Clearing locationId=null clears only that date and restores travel > old temporary > home/default. Use kind=temporary_override only if owner explicitly wants both today AND tomorrow (legacy range); home_city sets usual home. Use confirmed locationId or null and a stable unique UUID mutation ID; does not use GPS.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "home_city",
+            "temporary_override",
+            "date_override"
+          ]
+        },
+        "date": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "locationId": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 80
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "kind",
+        "locationId",
+        "expectedRevision",
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "getWardrobeImage",
+    "description": "Read private image bytes by exact owner resource/entityId/assetId. Defaults to thumbnail. Returns up to 1 MiB decoded bytes in base64 plus full and chunk SHA-256, totalBytes, offset, nextOffset. For original larger than one chunk, pass nextOffset and same expectedSha256 on every subsequent call; reconstruct in order and verify full SHA-256. No public URLs.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "string",
+          "enum": [
+            "garments",
+            "outfits",
+            "wishlist"
+          ]
+        },
+        "entityId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "variant": {
+          "type": "string",
+          "enum": [
+            "thumbnail",
+            "original"
+          ],
+          "default": "thumbnail"
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 16777216,
+          "default": 0
+        },
+        "limitBytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576,
+          "default": 1048576
+        },
+        "expectedSha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      },
+      "required": [
+        "resource",
+        "entityId",
+        "assetId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  }
+]

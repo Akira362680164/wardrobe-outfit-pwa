@@ -1,0 +1,84 @@
+import {it,expect} from 'vitest';
+import {WEATHER_CONDITIONS,weatherScene} from './weatherScene';
+import {forecastFeels,weatherRange,validHours,hourLabel,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes} from './weatherDetail';
+import type {WeatherForecast,WeatherDetail,WeatherHour} from '../contract';
+it('maps all 54 and six night variants, fallback static',()=>{
+ expect(WEATHER_CONDITIONS.length).toBe(60);expect(new Set(WEATHER_CONDITIONS.map(c=>c[0])).size).toBe(60);
+ expect(weatherScene('305').scene).toBe('rain');expect(weatherScene('302').scene).toBe('thunder');expect(weatherScene('150').scene).toBe('night');expect(weatherScene('unrecognized').scene).toBe('unknown');
+});
+it('shows only complete 13 sample local feels range and real forecast temp',()=>{
+ const f={minC:-15,maxC:-2,feelsLikeRange:{minC:-18,maxC:-4,sampleCount:13,fromLocalTime:'07:00',throughLocalTime:'19:00'}} as WeatherForecast;
+ expect(weatherRange(f)).toBe('-15～-2°');expect(forecastFeels(f)).toBe('-18～-4°');expect(forecastFeels({...f,feelsLikeRange:{...f.feelsLikeRange!,sampleCount:12 as 13}})).toBeNull();
+});
+it('does not show past today hours or fabricated values',()=>{
+ const a={time:'2026-12-26T07:00:00+08:00',localTime:'2026-12-26T07:00:00',tempC:5,condition:'晴',weatherCode:'100'} as WeatherHour;
+ const b={...a,time:'2026-12-26T08:00:00+08:00',localTime:'2026-12-26T08:00:00'};
+ const d={date:'2026-12-26',hours:[a,b]} as WeatherDetail;
+ expect(validHours(d,true,Date.parse('2026-12-26T08:00:00+08:00'))).toEqual([b]);
+ expect(validHours(d,false)).toEqual([a,b]);expect(hourLabel(b)).toBe('08:00');
+});
+
+it('rounds only display temperatures to nearest whole degree and normalizes negative zero',()=>{
+ expect(displayTemperature(-4.02)).toBe('-4');
+ expect(displayTemperature(-1.71)).toBe('-2');
+ expect(displayTemperature(2.84)).toBe('3');
+ expect(displayTemperature(-0.78)).toBe('-1');
+ expect(displayTemperature(-0.1)).toBe('0');
+ expect(displayTemperature(-0)).toBe('0');
+ const f={minC:-4.02,maxC:-1.71,feelsLikeRange:{minC:-3.87,maxC:2.84,sampleCount:13,fromLocalTime:'07:00',throughLocalTime:'19:00'}} as WeatherForecast;
+ expect(weatherRange(f)).toBe('-4～-2°');
+ expect(forecastFeels(f)).toBe('-4～3°');
+ expect(f.minC).toBe(-4.02);
+});
+
+it('shows reported wind direction and scale, rounded speed fallback without guessing a scale or rendering gust',()=>{
+ const sample={windSpeedKph:9.972,windGustKph:26.352,windScale:'2',windDirectionDeg:270} as WeatherHour;
+ expect(formatWind(sample)).toEqual({label:'预计风速',value:'西风2级'});
+ expect(formatWind({...sample,windScale:undefined,windDirectionDeg:undefined})).toEqual({label:'预计风速',value:'10 km/h'});
+ expect(formatWind({...sample,windScale:'1-2'})).toMatchObject({value:'西风1～2级'});
+ expect(formatWind({windGustKph:26.352} as WeatherHour)).toBeNull();
+ expect(formatWind({windDirectionDeg:315} as WeatherHour)).toEqual({label:'预计风向',value:'西北风'});
+ expect(formatWind({...sample,windDirectionDeg:315,windScale:3})).toMatchObject({value:'西北风3级'});
+ expect(formatWind({windScale:'invalid',windDirectionDeg:-1} as WeatherHour)).toBeNull();
+ expect(sample.windSpeedKph).toBe(9.972);
+});
+
+it('solar span: daytime sunrise→sunset, night sunset→next sunrise, future never uses the current clock',()=>{
+ const base={date:'2026-12-25',timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05'};
+ const day=solarProgress({...base,now:Date.parse('2026-12-25T13:46:00+08:00')})!;
+ expect(day.phase).toBe('day');expect(day.leftLabel).toBe('日出');expect(day.rightLabel).toBe('日落');
+ expect(day.progress).toBeCloseTo((13*60+46-(6*60+53))/(17*60+5-(6*60+53)),5);
+ expect(day.remainingMinutes).toBe(199);
+ const nightExact=solarProgress({...base,nextSunrise:'06:54',now:Date.parse('2026-12-25T20:00:00+08:00')})!;
+ expect(nightExact.phase).toBe('night');expect(nightExact.leftLabel).toBe('日落');
+ expect(nightExact.rightLabel).toBe('次日日出');expect(nightExact.rightTime).toBe('06:54');expect(nightExact.rightApprox).toBe(false);
+ expect(nightExact.progress).toBeCloseTo(175/(175+654),5);
+ const nightApprox=solarProgress({...base,now:Date.parse('2026-12-25T20:00:00+08:00')})!;
+ expect(nightApprox.rightTime).toBe('06:53');expect(nightApprox.rightApprox).toBe(true);
+ const predawn=solarProgress({...base,now:Date.parse('2026-12-25T03:00:00+08:00')})!;
+ expect(predawn.phase).toBe('night');expect(predawn.leftLabel).toBe('昨日日落');expect(predawn.leftApprox).toBe(true);
+ expect(predawn.rightLabel).toBe('日出');expect(predawn.remainingMinutes).toBe(233);
+ const future=solarProgress({...base,date:'2026-12-26',now:Date.parse('2026-12-25T13:46:00+08:00')})!;
+ expect(future.phase).toBe('future');expect(future.progress).toBe(0);expect(future.leftLabel).toBe('日出');
+ const unknown=solarProgress({date:'2026-12-25',sunrise:'06:53',sunset:'17:05'})!;
+ expect(unknown.phase).toBe('unknown');expect(unknown.progress).toBeNull();
+ expect(solarProgress({date:'2026-12-25',timezone:'Asia/Shanghai',sunrise:'17:05',sunset:'06:53'})).toBeNull();
+ expect(shiftDateKey('2026-12-31',1)).toBe('2027-01-01');expect(shiftDateKey('2027-01-01',-1)).toBe('2026-12-31');
+ expect(formatDurationMinutes(199)).toBe('3小时19分');expect(formatDurationMinutes(45)).toBe('45分');expect(formatDurationMinutes(120)).toBe('2小时');
+});
+
+
+it('solar exact local dates, endpoints, and explicit future card across timezones',()=>{
+ const base={date:'2026-12-25',timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05'};
+ const atRise=solarProgress({...base,now:Date.parse('2026-12-25T06:53:00+08:00')})!;
+ expect(atRise.phase).toBe('day');expect(atRise.progress).toBe(0);
+ const atSet=solarProgress({...base,now:Date.parse('2026-12-25T17:05:00+08:00')})!;
+ expect(atSet.phase).toBe('night');expect(atSet.progress).toBe(0);
+ const exactPrev=solarProgress({...base,prevSunset:'17:04',now:Date.parse('2026-12-25T03:00:00+08:00')})!;
+ expect(exactPrev.leftApprox).toBe(false);expect(exactPrev.leftTime).toBe('17:04');
+ const ahead=solarProgress({...base,date:'2026-12-26',timezone:'Asia/Tokyo',futureDay:true,now:Date.parse('2026-12-25T23:30:00+08:00')})!;
+ expect(ahead.phase).toBe('future');expect(ahead.progress).toBe(0);
+ expect(solarProgress({...base,timezone:'invalid',now:Date.parse('2026-12-25T13:46:00+08:00')})?.progress).toBeNull();
+ expect(shiftDateKey('2026-02-29',1)).toBeNull();expect(shiftDateKey('2028-02-29',1)).toBe('2028-03-01');
+ expect(solarProgress({...base,date:'2026-02-30'})).toBeNull();
+});

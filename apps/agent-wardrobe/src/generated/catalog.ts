@@ -92,6 +92,78 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_tops",
         "label": "其他上衣"
+      },
+      {
+        "id": "hardshell",
+        "label": "硬壳冲锋衣"
+      },
+      {
+        "id": "softshell",
+        "label": "软壳夹克"
+      },
+      {
+        "id": "wind_shell",
+        "label": "轻量风壳"
+      },
+      {
+        "id": "fleece_jacket",
+        "label": "抓绒衣"
+      },
+      {
+        "id": "down_vest",
+        "label": "羽绒马甲"
+      },
+      {
+        "id": "insulated_jacket",
+        "label": "化纤保暖夹克"
+      },
+      {
+        "id": "raincoat",
+        "label": "雨衣"
+      },
+      {
+        "id": "shirt_oxford",
+        "label": "牛津纺衬衫"
+      },
+      {
+        "id": "shirt_dress",
+        "label": "正装衬衫"
+      },
+      {
+        "id": "shirt_flannel",
+        "label": "法兰绒衬衫"
+      },
+      {
+        "id": "shirt_linen",
+        "label": "亚麻衬衫"
+      },
+      {
+        "id": "cardigan",
+        "label": "针织开衫"
+      },
+      {
+        "id": "knit_turtleneck",
+        "label": "高领针织衫"
+      },
+      {
+        "id": "knit_vest",
+        "label": "针织背心"
+      },
+      {
+        "id": "sports_top",
+        "label": "运动速干上衣"
+      },
+      {
+        "id": "base_layer",
+        "label": "功能打底衫"
+      },
+      {
+        "id": "blazer",
+        "label": "休闲西装夹克"
+      },
+      {
+        "id": "bomber_jacket",
+        "label": "飞行夹克"
       }
     ]
   },
@@ -146,6 +218,46 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_pants",
         "label": "其他裤子"
+      },
+      {
+        "id": "hiking_pants",
+        "label": "徒步裤"
+      },
+      {
+        "id": "shell_pants",
+        "label": "防水壳裤"
+      },
+      {
+        "id": "softshell_pants",
+        "label": "软壳裤"
+      },
+      {
+        "id": "ski_pants",
+        "label": "滑雪裤"
+      },
+      {
+        "id": "thermal_pants",
+        "label": "保暖内裤"
+      },
+      {
+        "id": "chinos",
+        "label": "斜纹棉裤"
+      },
+      {
+        "id": "wide_leg_pants",
+        "label": "阔腿裤"
+      },
+      {
+        "id": "joggers",
+        "label": "束脚裤"
+      },
+      {
+        "id": "cycling_shorts",
+        "label": "骑行裤"
+      },
+      {
+        "id": "swim_trunks",
+        "label": "泳裤"
       }
     ]
   },
@@ -176,6 +288,22 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_skirts",
         "label": "其他半身裙"
+      },
+      {
+        "id": "denim_skirt",
+        "label": "牛仔裙"
+      },
+      {
+        "id": "wrap_skirt",
+        "label": "围裹裙"
+      },
+      {
+        "id": "mermaid_skirt",
+        "label": "鱼尾裙"
+      },
+      {
+        "id": "skort",
+        "label": "裙裤"
       }
     ]
   },
@@ -190,6 +318,30 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "jumpsuit",
         "label": "连衣裤"
+      },
+      {
+        "id": "shirt_dress_onepiece",
+        "label": "衬衫裙"
+      },
+      {
+        "id": "slip_dress",
+        "label": "吊带裙"
+      },
+      {
+        "id": "knit_dress",
+        "label": "针织连衣裙"
+      },
+      {
+        "id": "formal_gown",
+        "label": "礼服裙"
+      },
+      {
+        "id": "romper",
+        "label": "连体短裤"
+      },
+      {
+        "id": "swimsuit",
+        "label": "连体泳衣"
       }
     ]
   },
@@ -264,6 +416,54 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_shoes",
         "label": "其他鞋类"
+      },
+      {
+        "id": "hiking_shoes",
+        "label": "低帮徒步鞋"
+      },
+      {
+        "id": "hiking_boots",
+        "label": "高帮登山靴"
+      },
+      {
+        "id": "trail_running_shoes",
+        "label": "越野跑鞋"
+      },
+      {
+        "id": "running_shoes",
+        "label": "跑步鞋"
+      },
+      {
+        "id": "training_shoes",
+        "label": "训练鞋"
+      },
+      {
+        "id": "approach_shoes",
+        "label": "接近鞋"
+      },
+      {
+        "id": "derby_shoes",
+        "label": "德比鞋"
+      },
+      {
+        "id": "oxford_shoes",
+        "label": "牛津鞋"
+      },
+      {
+        "id": "chelsea_boots",
+        "label": "切尔西靴"
+      },
+      {
+        "id": "rain_boots",
+        "label": "雨靴"
+      },
+      {
+        "id": "ballet_flats",
+        "label": "芭蕾平底鞋"
+      },
+      {
+        "id": "mary_janes",
+        "label": "玛丽珍鞋"
       }
     ]
   },
@@ -302,6 +502,38 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_bags",
         "label": "其他包类"
+      },
+      {
+        "id": "duffel_bag",
+        "label": "旅行驮包"
+      },
+      {
+        "id": "tote_bag",
+        "label": "托特包"
+      },
+      {
+        "id": "shoulder_bag",
+        "label": "单肩包"
+      },
+      {
+        "id": "crossbody_bag",
+        "label": "斜挎包"
+      },
+      {
+        "id": "daypack",
+        "label": "日用背包"
+      },
+      {
+        "id": "hiking_backpack",
+        "label": "登山背包"
+      },
+      {
+        "id": "briefcase",
+        "label": "公文包"
+      },
+      {
+        "id": "suitcase",
+        "label": "行李箱"
       }
     ]
   },
@@ -352,6 +584,18 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_hats",
         "label": "其他帽子"
+      },
+      {
+        "id": "visor",
+        "label": "空顶帽"
+      },
+      {
+        "id": "beach_hat",
+        "label": "宽檐草帽"
+      },
+      {
+        "id": "balaclava",
+        "label": "巴拉克拉法帽"
       }
     ]
   },
@@ -382,6 +626,22 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_jewelry",
         "label": "其他首饰"
+      },
+      {
+        "id": "pendant",
+        "label": "吊坠"
+      },
+      {
+        "id": "anklet",
+        "label": "脚链"
+      },
+      {
+        "id": "cufflinks",
+        "label": "袖扣"
+      },
+      {
+        "id": "charm",
+        "label": "串珠吊饰"
       }
     ]
   },
@@ -432,6 +692,38 @@ export const GARMENT_CATEGORY_CATALOG = [
       {
         "id": "other_accessories",
         "label": "其他配饰"
+      },
+      {
+        "id": "sunglasses",
+        "label": "太阳镜"
+      },
+      {
+        "id": "bow_tie",
+        "label": "领结"
+      },
+      {
+        "id": "thermal_gloves",
+        "label": "保暖手套"
+      },
+      {
+        "id": "legwarmers",
+        "label": "腿套"
+      },
+      {
+        "id": "wallet",
+        "label": "钱包"
+      },
+      {
+        "id": "cardholder",
+        "label": "卡包"
+      },
+      {
+        "id": "hair_tie",
+        "label": "发圈"
+      },
+      {
+        "id": "neck_gaiter",
+        "label": "户外魔术头巾"
       }
     ]
   }
@@ -472,6 +764,24 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "tank_top": "背心",
   "tube_top": "抹胸",
   "other_tops": "其他上衣",
+  "hardshell": "硬壳冲锋衣",
+  "softshell": "软壳夹克",
+  "wind_shell": "轻量风壳",
+  "fleece_jacket": "抓绒衣",
+  "down_vest": "羽绒马甲",
+  "insulated_jacket": "化纤保暖夹克",
+  "raincoat": "雨衣",
+  "shirt_oxford": "牛津纺衬衫",
+  "shirt_dress": "正装衬衫",
+  "shirt_flannel": "法兰绒衬衫",
+  "shirt_linen": "亚麻衬衫",
+  "cardigan": "针织开衫",
+  "knit_turtleneck": "高领针织衫",
+  "knit_vest": "针织背心",
+  "sports_top": "运动速干上衣",
+  "base_layer": "功能打底衫",
+  "blazer": "休闲西装夹克",
+  "bomber_jacket": "飞行夹克",
   "jeans": "牛仔长裤",
   "denim_shorts": "牛仔短裤",
   "casual_pants": "休闲长裤",
@@ -484,14 +794,34 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "leggings": "打底裤",
   "leather_pants": "皮裤",
   "other_pants": "其他裤子",
+  "hiking_pants": "徒步裤",
+  "shell_pants": "防水壳裤",
+  "softshell_pants": "软壳裤",
+  "ski_pants": "滑雪裤",
+  "thermal_pants": "保暖内裤",
+  "chinos": "斜纹棉裤",
+  "wide_leg_pants": "阔腿裤",
+  "joggers": "束脚裤",
+  "cycling_shorts": "骑行裤",
+  "swim_trunks": "泳裤",
   "pencil_skirt": "包臀裙",
   "pinafore_skirt": "背带裙",
   "tutu_skirt": "蓬蓬裙",
   "a_line_skirt": "A字裙",
   "pleated_skirt": "百褶裙",
   "other_skirts": "其他半身裙",
+  "denim_skirt": "牛仔裙",
+  "wrap_skirt": "围裹裙",
+  "mermaid_skirt": "鱼尾裙",
+  "skort": "裙裤",
   "dress": "连衣裙",
   "jumpsuit": "连衣裤",
+  "shirt_dress_onepiece": "衬衫裙",
+  "slip_dress": "吊带裙",
+  "knit_dress": "针织连衣裙",
+  "formal_gown": "礼服裙",
+  "romper": "连体短裤",
+  "swimsuit": "连体泳衣",
   "high_heels": "高跟鞋",
   "loafers": "乐福鞋",
   "long_boots": "长靴",
@@ -509,6 +839,18 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "casual_shoes": "休闲鞋",
   "slippers": "拖鞋",
   "other_shoes": "其他鞋类",
+  "hiking_shoes": "低帮徒步鞋",
+  "hiking_boots": "高帮登山靴",
+  "trail_running_shoes": "越野跑鞋",
+  "running_shoes": "跑步鞋",
+  "training_shoes": "训练鞋",
+  "approach_shoes": "接近鞋",
+  "derby_shoes": "德比鞋",
+  "oxford_shoes": "牛津鞋",
+  "chelsea_boots": "切尔西靴",
+  "rain_boots": "雨靴",
+  "ballet_flats": "芭蕾平底鞋",
+  "mary_janes": "玛丽珍鞋",
   "casual_sport_bag": "休闲/运动包",
   "fashion_bag": "时装包",
   "canvas_bag": "帆布包",
@@ -517,6 +859,14 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "clutch": "手拿包",
   "backpack": "双肩包",
   "other_bags": "其他包类",
+  "duffel_bag": "旅行驮包",
+  "tote_bag": "托特包",
+  "shoulder_bag": "单肩包",
+  "crossbody_bag": "斜挎包",
+  "daypack": "日用背包",
+  "hiking_backpack": "登山背包",
+  "briefcase": "公文包",
+  "suitcase": "行李箱",
   "baseball_cap": "鸭舌帽",
   "beret": "贝雷帽",
   "knit_hat": "毛线帽",
@@ -528,12 +878,19 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "lei_feng_hat": "雷锋帽",
   "fedora_hat": "礼帽",
   "other_hats": "其他帽子",
+  "visor": "空顶帽",
+  "beach_hat": "宽檐草帽",
+  "balaclava": "巴拉克拉法帽",
   "bracelet_bangle": "手链/镯",
   "ring": "戒指",
   "brooch": "胸针",
   "necklace": "项链",
   "earrings": "耳饰",
   "other_jewelry": "其他首饰",
+  "pendant": "吊坠",
+  "anklet": "脚链",
+  "cufflinks": "袖扣",
+  "charm": "串珠吊饰",
   "watch": "手表",
   "hair_accessory": "发饰",
   "underwear": "内衣",
@@ -544,7 +901,15 @@ export const SUBCATEGORY_LABELS: Readonly<Record<string, string>> = {
   "silk_scarf": "丝巾",
   "gloves": "手套",
   "glasses": "眼镜",
-  "other_accessories": "其他配饰"
+  "other_accessories": "其他配饰",
+  "sunglasses": "太阳镜",
+  "bow_tie": "领结",
+  "thermal_gloves": "保暖手套",
+  "legwarmers": "腿套",
+  "wallet": "钱包",
+  "cardholder": "卡包",
+  "hair_tie": "发圈",
+  "neck_gaiter": "户外魔术头巾"
 };
 
 export const COLOR_CATALOG = [
@@ -839,6 +1204,202 @@ export const COLOR_CATALOG = [
       "金属银",
       "银灰"
     ]
+  },
+  {
+    "value": "浅灰",
+    "swatch": "#B5B7BA",
+    "family": "neutral_earth",
+    "aliases": []
+  },
+  {
+    "value": "奶油黄",
+    "swatch": "#F5E8B6",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "橘粉",
+    "swatch": "#EEA48A",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "玫红",
+    "swatch": "#C2487B",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "砖红",
+    "swatch": "#A84E36",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "珊瑚红",
+    "swatch": "#EB7168",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "草莓红",
+    "swatch": "#DC454F",
+    "family": "warm",
+    "aliases": []
+  },
+  {
+    "value": "薄荷绿",
+    "swatch": "#A7D8CA",
+    "family": "blue_green",
+    "aliases": []
+  },
+  {
+    "value": "鼠尾草绿",
+    "swatch": "#9AAA98",
+    "family": "blue_green",
+    "aliases": []
+  },
+  {
+    "value": "青",
+    "swatch": "#3E9A9E",
+    "family": "blue_green",
+    "aliases": []
+  },
+  {
+    "value": "宝蓝",
+    "swatch": "#2752AC",
+    "family": "blue_green",
+    "aliases": []
+  },
+  {
+    "value": "雾蓝",
+    "swatch": "#819BAE",
+    "family": "blue_green",
+    "aliases": []
+  },
+  {
+    "value": "钢铁蓝",
+    "swatch": "#526F83",
+    "family": "blue_green",
+    "aliases": [
+      "钢蓝"
+    ]
+  },
+  {
+    "value": "薰衣草紫",
+    "swatch": "#B0A0D3",
+    "family": "special",
+    "aliases": []
+  },
+  {
+    "value": "铜",
+    "swatch": "#B57954",
+    "family": "special",
+    "aliases": []
+  }
+] as const;
+
+export const COLOR_HUE_GROUPS = [
+  {
+    "id": "neutral",
+    "label": "黑白灰系",
+    "colors": [
+      "黑",
+      "白",
+      "灰",
+      "深灰",
+      "浅灰",
+      "米白"
+    ]
+  },
+  {
+    "id": "earth",
+    "label": "大地色系",
+    "colors": [
+      "米",
+      "卡其",
+      "棕",
+      "杏",
+      "驼",
+      "咖啡"
+    ]
+  },
+  {
+    "id": "red",
+    "label": "红色系",
+    "colors": [
+      "红",
+      "酒红",
+      "砖红",
+      "珊瑚红",
+      "草莓红"
+    ]
+  },
+  {
+    "id": "pink",
+    "label": "粉色系",
+    "colors": [
+      "粉",
+      "橘粉",
+      "玫红"
+    ]
+  },
+  {
+    "id": "orange",
+    "label": "橙色系",
+    "colors": [
+      "橙"
+    ]
+  },
+  {
+    "id": "yellow",
+    "label": "黄色系",
+    "colors": [
+      "黄",
+      "奶油黄"
+    ]
+  },
+  {
+    "id": "green",
+    "label": "绿色及青色系",
+    "colors": [
+      "绿",
+      "橄榄绿",
+      "墨绿",
+      "薄荷绿",
+      "鼠尾草绿",
+      "青"
+    ]
+  },
+  {
+    "id": "blue",
+    "label": "蓝色系",
+    "colors": [
+      "蓝",
+      "牛仔蓝",
+      "天蓝",
+      "藏青",
+      "宝蓝",
+      "雾蓝",
+      "钢铁蓝"
+    ]
+  },
+  {
+    "id": "purple",
+    "label": "紫色系",
+    "colors": [
+      "紫",
+      "薰衣草紫"
+    ]
+  },
+  {
+    "id": "metallic",
+    "label": "金属色系",
+    "colors": [
+      "金",
+      "银",
+      "铜"
+    ]
   }
 ] as const;
 
@@ -927,6 +1488,51 @@ export const COLOR_SWATCHES: Readonly<Record<string, { bg: string; border?: stri
   "银": {
     "bg": "#B8C0C8",
     "border": "rgba(29,34,40,0.16)"
+  },
+  "浅灰": {
+    "bg": "#B5B7BA"
+  },
+  "奶油黄": {
+    "bg": "#F5E8B6"
+  },
+  "橘粉": {
+    "bg": "#EEA48A"
+  },
+  "玫红": {
+    "bg": "#C2487B"
+  },
+  "砖红": {
+    "bg": "#A84E36"
+  },
+  "珊瑚红": {
+    "bg": "#EB7168"
+  },
+  "草莓红": {
+    "bg": "#DC454F"
+  },
+  "薄荷绿": {
+    "bg": "#A7D8CA"
+  },
+  "鼠尾草绿": {
+    "bg": "#9AAA98"
+  },
+  "青": {
+    "bg": "#3E9A9E"
+  },
+  "宝蓝": {
+    "bg": "#2752AC"
+  },
+  "雾蓝": {
+    "bg": "#819BAE"
+  },
+  "钢铁蓝": {
+    "bg": "#526F83"
+  },
+  "薰衣草紫": {
+    "bg": "#B0A0D3"
+  },
+  "铜": {
+    "bg": "#B57954"
   }
 };
 

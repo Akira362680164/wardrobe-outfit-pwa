@@ -10,10 +10,13 @@ import {
   type NormalizedWeatherHour,
   type NormalizedWeatherNow,
   type WeatherLanguage,
+  type WeatherLocationRef,
   type WeatherLocationCandidate,
   type WeatherProviderErrorCode,
   type WeatherUnit,
 } from "@wardrobe/cloud-contracts";
+
+import { parseAirQuality, type AirQualityKind, type AirQualityPayload } from "./air-quality-contract.js";
 
 type Clock = () => Date;
 type Fetch = typeof fetch;
@@ -94,6 +97,8 @@ export interface QWeatherProviderLike {
   resolveCoordinates(longitude: number, latitude: number, signal?: AbortSignal): Promise<WeatherLocationCandidate[]>;
   getNow(locationId: string, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal): Promise<ProviderResult<NormalizedWeatherNow>>;
   getHourly(locationId: string, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal): Promise<ProviderResult<NormalizedWeatherHour[]>>;
+  getAirQuality?(location: WeatherLocationRef, kind: AirQualityKind, signal?: AbortSignal): Promise<AirQualityPayload>;
+  getHourlyDetailed?(location: WeatherLocationRef, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal): Promise<ProviderResult<NormalizedWeatherHour[]>>;
   getDaily(locationId: string, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal): Promise<ProviderResult<NormalizedWeatherDay[]>>;
 }
 
@@ -140,6 +145,25 @@ export class QWeatherProvider implements QWeatherProviderLike {
   }
   async getHourly(locationId: string, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal) {
     return parseQWeatherHourly(await this.request("/v7/weather/72h", { location: locationId, lang, unit }, signal));
+  }
+  async getAirQuality(location:WeatherLocationRef,kind:AirQualityKind,signal?:AbortSignal){
+    // City coordinates only; no device GPS. Use same existing authenticated
+    // dedicated host and provider transport.
+    const resolved=location.centroidLatitude===undefined||location.centroidLongitude===undefined
+      ?await this.getLocationById(location.locationId,signal):location;
+    if(resolved.centroidLatitude===undefined||resolved.centroidLongitude===undefined)throw new QWeatherProviderError("invalid_response");
+    const raw=await this.request(`/airquality/v1/${kind}/${resolved.centroidLatitude.toFixed(2)}/${resolved.centroidLongitude.toFixed(2)}`,{lang:"zh"},signal);
+    try{return parseAirQuality(raw,kind);}catch(error){throw normalizeParseError(error);}
+  }
+  async getHourlyDetailed(location: WeatherLocationRef, lang: WeatherLanguage, _unit: WeatherUnit, signal?: AbortSignal) {
+    // Resolve city centroid only inside a cache miss. No device GPS, no
+    // external service, same dedicated QWeather JWT/host.
+    const resolved = location.centroidLatitude === undefined || location.centroidLongitude === undefined
+      ? await this.getLocationById(location.locationId, signal) : location;
+    if (resolved.centroidLatitude === undefined || resolved.centroidLongitude === undefined) throw new QWeatherProviderError("invalid_response");
+    // 96h covers three business dates even when the destination is on
+    // yesterday's local calendar. One shared request per city per hour.
+    return parseQWeatherHourlyV1(await this.request(`/weather/v1/hourly/${resolved.centroidLatitude.toFixed(2)}/${resolved.centroidLongitude.toFixed(2)}`, { hours: "96", localTime: "false", lang }, signal));
   }
   async getDaily(locationId: string, lang: WeatherLanguage, unit: WeatherUnit, signal?: AbortSignal) {
     return parseQWeatherDaily(await this.request("/v7/weather/7d", { location: locationId, lang, unit }, signal));
@@ -211,6 +235,37 @@ export function parseQWeatherHourly(input: unknown): ProviderResult<NormalizedWe
     const data = raw.hourly.map((item) => { assertWeatherCode(item.icon); return NormalizedWeatherHourSchema.parse({ time: item.fxTime, temperatureC: numeric(item.temp, -80, 80), weatherCode: item.icon, weatherText: item.text, rainProbability: optionalNumeric(item.pop, 0, 100), precipitationMm: optionalNumeric(item.precip, 0, 2000), humidity: optionalNumeric(item.humidity, 0, 100), windSpeedKph: optionalNumeric(item.windSpeed, 0, 500), windScale: optionalText(item.windScale), cloudCover: optionalNumeric(item.cloud, 0, 100) }); });
     return { data, updatedAt: raw.updateTime, ...attribution(raw.refer) };
   } catch (error) { throw normalizeParseError(error); }
+}
+
+const V1QuantitySchema=z.object({value:z.number().finite(),unit:z.string()});
+const V1HourSchema=z.object({
+  forecastTime:z.string(),condition:z.object({text:z.string(),code:z.string()}),
+  temperature:V1QuantitySchema,feelsLike:V1QuantitySchema.nullish(),humidity:z.number().finite().min(0).max(1).nullish(),
+  wind:z.object({direction:z.object({degree:z.number().finite().nullish()}).nullish(),speed:V1QuantitySchema.nullish(),scale:z.number().finite().nullish()}).nullish(),
+  windGust:V1QuantitySchema.nullish(),precipitation:z.object({amount:V1QuantitySchema.nullish(),probability:z.number().finite().min(0).max(1).nullish()}).nullish(),
+  cloudCover:z.number().finite().min(0).max(1).nullish(),uvIndex:z.number().finite().nullish(),
+});
+const V1HourlySchema=z.object({metadata:z.object({attributions:z.array(z.string().trim().min(1).max(160)).max(16)}),hours:z.array(V1HourSchema).min(1).max(168)});
+export function parseQWeatherHourlyV1(input:unknown):ProviderResult<NormalizedWeatherHour[]>{
+  try{
+    const raw=V1HourlySchema.parse(input);
+    const quantity=(item:z.infer<typeof V1QuantitySchema>|null|undefined,unit:string,factor=1)=>item?.unit===unit?item.value*factor:undefined;
+    const data=raw.hours.map(h=>{
+      // Request UTC, require explicit offset. ISO timestamps may omit seconds.
+      if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:\d\d)$/.test(h.forecastTime))throw new QWeatherProviderError("invalid_response");
+      const time=new Date(h.forecastTime).toISOString();
+      return NormalizedWeatherHourSchema.parse({time,providerTimestampUnknown:true,temperatureC:quantity(h.temperature,"°C"),
+        feelsLikeC:quantity(h.feelsLike,"°C"),weatherCode:h.condition.code,weatherText:h.condition.text,
+        humidity:h.humidity==null?undefined:h.humidity*100,rainProbability:h.precipitation?.probability==null?undefined:h.precipitation.probability*100,
+        precipitationMm:quantity(h.precipitation?.amount,"mm"),windSpeedKph:quantity(h.wind?.speed,"m/s",3.6),
+        windGustKph:quantity(h.windGust,"m/s",3.6),windScale:h.wind?.scale==null?undefined:String(h.wind.scale),
+        windDirectionDeg:h.wind?.direction?.degree==null||h.wind.direction.degree<0?undefined:h.wind.direction.degree,
+        cloudCover:h.cloudCover==null?undefined:h.cloudCover*100,uvIndex:h.uvIndex??undefined});
+    });
+    // Legacy cache DB requires a non-null timestamp. This sentinel is NEVER
+    // projected as provider updatedAt; the marker survives cached JSON.
+    return {data,updatedAt:"1970-01-01T00:00:00.000Z",sources:raw.metadata.attributions,license:[]};
+  }catch(error){throw normalizeParseError(error);}
 }
 
 export function parseQWeatherDaily(input: unknown): ProviderResult<NormalizedWeatherDay[]> {

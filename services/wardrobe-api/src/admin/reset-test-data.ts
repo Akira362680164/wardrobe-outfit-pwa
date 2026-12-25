@@ -9,6 +9,7 @@ export const USER_DATA_TABLES = [
   "recommendation_regeneration_requests",
   "weather_cache",
   "location_date_overrides",
+  "weather_exact_date_overrides",
   "user_location_profiles",
   "recommendation_job_runs",
   "recommendation_actions",

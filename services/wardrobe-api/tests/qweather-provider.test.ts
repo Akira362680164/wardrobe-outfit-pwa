@@ -1,6 +1,6 @@
 import { generateKeyPairSync } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { createQWeatherProviderFromEnv, QWeatherProvider, QWeatherProviderError, QWeatherTokenManager, UnavailableQWeatherProvider, parseQWeatherDaily, parseQWeatherGeo, parseQWeatherHourly, parseQWeatherNow } from "../src/weather/qweather-provider.js";
+import { createQWeatherProviderFromEnv, QWeatherProvider, QWeatherProviderError, QWeatherTokenManager, UnavailableQWeatherProvider, parseQWeatherDaily, parseQWeatherGeo, parseQWeatherHourly, parseQWeatherHourlyV1, parseQWeatherNow } from "../src/weather/qweather-provider.js";
 import { DAILY_SUCCESS, GEO_SUCCESS, HOURLY_SUCCESS, NOW_SUCCESS } from "./fixtures/weather/qweather.js";
 
 const { privateKey, publicKey } = generateKeyPairSync("ed25519");
@@ -44,6 +44,28 @@ describe("QWeather strict upstream parsing", () => {
     ["illegal numeric string", { ...NOW_SUCCESS, now: { ...NOW_SUCCESS.now, temp: "31C" } }],
     ["malformed shape", { code: "200", now: [] }],
   ])("rejects %s", (_name, body) => expect(() => parseQWeatherNow(body)).toThrow(QWeatherProviderError));
+});
+
+const v1Hour={forecastTime:"2026-12-25T01:00Z",condition:{text:"晴",code:"100"},temperature:{value:8.4,unit:"°C"},feelsLike:{value:2.9,unit:"°C"},humidity:0.42,wind:{direction:{degree:123,compass:"se"},speed:{value:4,unit:"m/s"},scale:3},windGust:{value:8,unit:"m/s"},precipitation:{amount:{value:0.12,unit:"mm"},probability:0.31},uvIndex:2};
+const v1Response={metadata:{tag:"fixture",attributions:["https://developer.qweather.com/attribution.html"]},hours:[v1Hour]};
+describe("real hourly v1 schema adapter",()=>{
+  it("normalizes documented numeric units, metadata and unknown provider model time",()=>{
+    const result=parseQWeatherHourlyV1(v1Response);
+    expect(result.data[0]).toMatchObject({time:"2026-12-25T01:00:00.000Z",temperatureC:8.4,feelsLikeC:2.9,humidity:42,windSpeedKph:14.4,windDirectionDeg:123,windGustKph:28.8,precipitationMm:0.12,rainProbability:31,uvIndex:2,providerTimestampUnknown:true});
+    expect(result.sources).toEqual(v1Response.metadata.attributions);
+    expect(parseQWeatherHourlyV1({...v1Response,hours:[{...v1Hour,feelsLike:null}]}).data[0]!.feelsLikeC).toBeUndefined();
+    expect(()=>parseQWeatherHourlyV1({...v1Response,hours:[{...v1Hour,forecastTime:"2026-12-25T01:00"}]})).toThrow(QWeatherProviderError);
+  });
+  it("calls only the documented v1 UTC endpoint on the dedicated host with existing JWT",async()=>{
+    const f=vi.fn(async()=>new Response(JSON.stringify(v1Response)));
+    const p=new QWeatherProvider({enabled:true,apiHost:"https://dedicated.qweatherapi.com",projectId:"p",credentialId:"c",privateKeyPem,fetchImpl:f as typeof fetch});
+    await p.getHourlyDetailed({locationId:"101020100",displayName:"上海",timezone:"Asia/Shanghai",centroidLatitude:31.23,centroidLongitude:121.47},"zh","m");
+    expect(f).toHaveBeenCalledTimes(1);
+    const u=(f.mock.calls[0] as unknown[])[0] as URL;
+    expect(u.pathname).toBe("/weather/v1/hourly/31.23/121.47");
+    expect(u.searchParams.get("localTime")).toBe("false");
+    expect(u.searchParams.get("hours")).toBe("96");
+  });
 });
 
 describe("QWeather transport and controlled errors", () => {

@@ -1,8 +1,9 @@
 import { useCallback, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { APP_DATA_MODE, dataSource, invalidateAllWardrobeQueries, useSyncPoller } from './data';
+import { useQueryClient } from '@tanstack/react-query';
+import { APP_DATA_MODE, invalidateAllWardrobeQueries, useSyncPoller } from './data';
 import { Settings, WifiOff } from './components/Icons';
 import { TodayView } from './components/TodayView';
+import { GarmentReviewSheet } from './components/GarmentReviewSheet';
 import { GarmentDetailSheet, WardrobeView } from './components/WardrobeView';
 import { OutfitsView, type OutfitSubTab } from './components/OutfitsView';
 import { WishlistView } from './components/WishlistView';
@@ -25,6 +26,8 @@ const TAB_TITLES: Record<TabKey, string> = {
 export function App() {
   const qc = useQueryClient();
   const [activeTab, setActiveTab] = useState<TabKey>('today');
+  const [reviewTarget,setReviewTarget]=useState<{id:string;nextIds:string[]}|null>(null);
+  const openReview=(id:string,nextIds:string[]=[])=>{setSelectedGarmentId(null);setReviewTarget({id,nextIds});};
   const [selectedGarmentId, setSelectedGarmentId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [outfitSubTab, setOutfitSubTab] = useState<OutfitSubTab | undefined>(undefined);
@@ -63,12 +66,6 @@ export function App() {
     !disconnected,
     handleDisconnected,
   );
-
-  const locationsQuery = useQuery({
-    queryKey: ['locations'],
-    enabled: !disconnected,
-    queryFn: () => dataSource.listLocations(),
-  });
 
   const handleOpenPacking = useCallback((tripSlug: string) => {
     setOutfitSubTab('packing');
@@ -126,10 +123,20 @@ export function App() {
     <div className="app-shell">
       <ToastLayer toasts={toasts} onDismiss={dismissToast} />
 
-      <AppHeader
-        title={TAB_TITLES[activeTab]}
-        onOpenSettings={() => setSettingsOpen(true)}
-      />
+      {activeTab === 'today' ? (
+        <header className="app-header">
+          <div className="app-header-inner">
+            <div className="app-title-group">
+              <h1 className="app-title">{TAB_TITLES.today}</h1>
+            </div>
+          </div>
+        </header>
+      ) : (
+        <AppHeader
+          title={TAB_TITLES[activeTab]}
+          onOpenSettings={() => setSettingsOpen(true)}
+        />
+      )}
 
       <main className="app-main">
         {activeTab === 'today' ? (
@@ -144,6 +151,7 @@ export function App() {
 
         {activeTab === 'wardrobe' ? (
           <WardrobeView
+            onReview={openReview}
             onOpenGarment={setSelectedGarmentId}
             onToast={pushToast}
             onDisconnected={handleDisconnected}
@@ -181,14 +189,19 @@ export function App() {
       />
 
       <GarmentDetailSheet
+        onReview={openReview}
         garmentId={selectedGarmentId}
-        locations={locationsQuery.data?.items ?? []}
         onClose={() => setSelectedGarmentId(null)}
         onToast={pushToast}
         onClearToasts={clearNonErrorToasts}
         onRecordVersion={recordVersion}
         onDisconnected={handleDisconnected}
       />
+
+      {reviewTarget && <GarmentReviewSheet id={reviewTarget.id} nextId={reviewTarget.nextIds[0]}
+        onNext={id=>openReview(id,reviewTarget.nextIds.slice(1))} onClose={()=>setReviewTarget(null)}
+        onOpenDetail={id=>{setReviewTarget(null);setSelectedGarmentId(id);}}
+        onToast={pushToast} onRecordVersion={recordVersion} onDisconnected={handleDisconnected}/>}
 
       <SettingsSheet
         open={settingsOpen}

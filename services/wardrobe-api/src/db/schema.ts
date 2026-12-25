@@ -81,9 +81,13 @@ export const recommendationRegenerationStatus = pgEnum("recommendation_regenerat
 export const users = pgTable("users", {
   id: uuid("id").primaryKey().defaultRandom(),
   displayName: text("display_name"),
+  // Private server-issued logical identity, not a login name or credential.
+  agentOwnerKey: text("agent_owner_key"),
   disabledAt: timestamp("disabled_at", { withTimezone: true }),
   ...timestamps,
-});
+}, (table) => ({
+  agentOwnerKeyUnique: uniqueIndex("users_agent_owner_key_unique").on(table.agentOwnerKey),
+}));
 
 export const personalAgentGrants = pgTable(
   "personal_agent_grants",
@@ -100,6 +104,7 @@ export const personalAgentGrants = pgTable(
   },
   (table) => ({
     tokenUnique: uniqueIndex("personal_agent_grants_token_unique").on(table.tokenHash),
+    activePersonalUnique: uniqueIndex("personal_agent_grants_active_personal_unique").on(table.userId).where(sql`client = 'personal' AND revoked_at IS NULL`),
     userCreatedIdx: index("personal_agent_grants_user_created_idx").on(table.userId, table.createdAt),
   }),
 );
@@ -112,6 +117,7 @@ export const personalAgentMutations = pgTable(
     clientMutationId: uuid("client_mutation_id").notNull(),
     mutationId: uuid("mutation_id").notNull(),
     requestHash: text("request_hash").notNull(),
+    uiResult: jsonb("ui_result"),
     ...timestamps,
   },
   (table) => ({
@@ -634,6 +640,14 @@ export const locationDateOverrides = pgTable("location_date_overrides", {
   revisionUnique: uniqueIndex("location_date_overrides_user_revision_unique").on(table.userId, table.revision),
   mutationUnique: uniqueIndex("location_date_overrides_user_mutation_unique").on(table.userId, table.clientMutationId),
   oneCurrentDevice: uniqueIndex("location_date_overrides_one_current_device").on(table.userId).where(sql`${table.isCurrent} = true`),
+}));
+export const weatherExactDateOverrides = pgTable("weather_exact_date_overrides", {
+  id: uuid("id").primaryKey().defaultRandom(), ...locationRevisionColumns,
+  targetDate: date("target_date", { mode: "string" }).notNull(),
+}, (table) => ({
+  revisionUnique: uniqueIndex("weather_exact_date_owner_date_revision").on(table.userId, table.targetDate, table.revision),
+  mutationUnique: uniqueIndex("weather_exact_date_owner_mutation").on(table.userId, table.clientMutationId),
+  oneCurrent: uniqueIndex("weather_exact_date_one_current").on(table.userId, table.targetDate).where(sql`${table.isCurrent} = true`),
 }));
 export const weatherCache = pgTable("weather_cache", {
   provider: text("provider").notNull(), locationId: text("location_id").notNull(), endpoint: text("endpoint").notNull(), lang: text("lang").notNull(), unit: text("unit").notNull(),

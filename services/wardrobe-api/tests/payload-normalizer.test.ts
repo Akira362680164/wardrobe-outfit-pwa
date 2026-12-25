@@ -12,7 +12,7 @@ describe("workspace payload normalizer", () => {
       seasons: ["winter", "invalid", "winter"],
       styles: ["casual", "invalid", "casual"],
       customField: "kept",
-    })).toEqual({
+    })).toMatchObject({
       name: "旧外套",
       category: "tops",
       subcategory: "shirt",
@@ -21,6 +21,7 @@ describe("workspace payload normalizer", () => {
       styles: ["casual"],
       customField: "kept",
       needsReview: true,
+      reviewIssues: [{field:"colors",status:"pending"},{field:"seasons",status:"pending"},{field:"styles",status:"pending"}],
     });
   });
 
@@ -31,12 +32,13 @@ describe("workspace payload normalizer", () => {
       colors: { mode: "single", primary: "不存在颜色" },
       seasons: "summer",
       styles: null,
-    })).toEqual({
+    })).toMatchObject({
       category: "tops",
       colors: { mode: "single", primary: "未标注" },
       seasons: [],
       styles: [],
       needsReview: true,
+      reviewIssues: [{field:"category",status:"pending"},{field:"subcategory",status:"pending"},{field:"colors",status:"pending"},{field:"seasons",status:"pending"},{field:"styles",status:"pending"}],
     });
   });
 

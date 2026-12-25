@@ -23,6 +23,15 @@ describe("pure user-date recommendation context resolver", () => {
     expect(resolveRecommendationContextSnapshot(base)).toMatchObject({ contextMode: "locationless", targetTimezone: "Asia/Shanghai" });
   });
 
+  it("prioritizes exactly one explicit owner/date over a matching trip, but tombstones restore legacy fallback",()=>{
+    const travelPlans=[{userId:USER,startDate:"2026-07-15",endDate:"2026-07-16",deletedAt:null,updatedAt:new Date(AT),payload:{weatherLocation:travel}}];
+    const exact={userId:USER,targetDate:base.targetDate,isCurrent:true,supersededAt:null,location:override};
+    const settings={...base,travelPlans,exactDateOverrides:[exact]};
+    expect(resolveRecommendationContextSnapshot(settings)).toMatchObject({resolvedLocation:override,locationSource:"temporary_override"});
+    for(const wrong of [{...exact,userId:OTHER},{...exact,targetDate:"2026-07-16"},{...exact,location:null},{...exact,isCurrent:false,supersededAt:new Date(AT)}])
+      expect(resolveRecommendationContextSnapshot({...settings,exactDateOverrides:[wrong]})).toMatchObject({resolvedLocation:travel,locationSource:"travel"});
+  });
+
   it("rejects free-text and invalid travel locations without rejecting the old trip", () => {
     const oldTrip = { userId: USER, startDate: "2026-07-15", endDate: "2026-07-16", deletedAt: null, updatedAt: new Date(AT), payload: { destination: "东京" } };
     const invalid = { ...oldTrip, payload: { destination: "东京", weatherLocation: { locationId: "guess", displayName: "东京", timezone: "not/a-zone" } } };

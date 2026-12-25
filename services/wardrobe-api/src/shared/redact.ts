@@ -2,9 +2,10 @@ const SENSITIVE_KEY_PATTERN =
   /password|passwordHash|token|accessToken|refreshToken|clientSecret|apiKey|miniMaxKey|authorization|cookie/i;
 
 const PHONE_E164_PATTERN = /\+?\d{7,15}/g;
+const AGENT_TOKEN_PATTERN = /wdr_(?:muse|dot|personal)_[A-Za-z0-9_-]{30,}/g;
 
 function maskPhone(value: string) {
-  return value.replace(PHONE_E164_PATTERN, (match) => {
+  return value.replace(AGENT_TOKEN_PATTERN, "[REDACTED_AGENT_TOKEN]").replace(PHONE_E164_PATTERN, (match) => {
     const digits = match.replace(/\D/g, "");
     if (digits.length < 7) {
       return "[REDACTED_PHONE]";
