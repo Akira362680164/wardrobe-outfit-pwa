@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { WorkspaceAssetReferenceSchema } from "./contracts.js";
+import { ImageForegroundBoxSchema } from "./layout-members.js";
 
 export const TemporaryAssetVariantSchema = z.enum(["original", "thumbnail"]);
 export const GARMENT_PRIMARY_IMAGE_BINDING_FIELDS = [
@@ -22,6 +23,7 @@ export const TemporaryAssetSlotRequestSchema = z.object({
   sizeBytes: z.number().int().positive().max(15 * 1024 * 1024),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
+  foregroundBox: ImageForegroundBoxSchema.optional(),
 });
 
 export const TemporaryAssetSessionRequestSchema = z.object({

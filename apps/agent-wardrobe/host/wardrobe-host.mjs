@@ -8,7 +8,7 @@ const READS = new Set([
   'getConnectionStatus', 'getSyncVersion', 'getToday', 'listGarments', 'getGarment',
   'listLocations', 'listOutfits', 'getOutfit', 'listPlans', 'listPackingLists',
   'getPackingList', 'listWishlist', 'getWishlistItem', 'searchWeatherLocations',
-  'listWeatherOverrides',
+  'listWeatherOverrides', 'getWardrobeProfile',
 ]);
 const WRITES = new Set([
   'updateGarment', 'deleteGarment', 'setPrimaryImage', 'deleteGarmentImage',
@@ -17,6 +17,7 @@ const WRITES = new Set([
   'setWishlistStatus', 'deleteWishlistItem', 'appendGarmentImage', 'createOutfit',
   'createWishlistItem', 'upsertPackingList', 'deletePackingList', 'updateImageProvenance',
   'setDailyRecommendations', 'setWeatherLocation',
+  'updateWardrobeProfile', 'recordGarmentObservation', 'updateGarmentObservation',
 ]);
 const RESPONSE_LIMIT = 16 * 1024 * 1024;
 const REQUEST_LIMIT = 128 * 1024;

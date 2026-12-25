@@ -414,7 +414,7 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
       });
     },
 
-    adoptRecommendation: async ({ date, title, scene, itemIds, outfitId, clientMutationId }) => {
+    adoptRecommendation: async ({ date, title, scene, itemIds, outfitId, layoutMembers, notes, clientMutationId }) => {
       await delay('adoptRecommendation');
       return remember(`adoptRecommendation:${clientMutationId}`, () => {
         if (state.plans.some((p) => p.date === date && p.status === 'worn')) {
@@ -437,6 +437,8 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
           scene,
           outfitId,
           itemIds: [...itemIds],
+          ...(layoutMembers?.length ? { layoutMembers: layoutMembers.map((m) => ({ ...m })) } : {}),
+          ...(notes ? { notes } : {}),
           updatedAt: now,
         };
         state.plans = [created, ...state.plans];

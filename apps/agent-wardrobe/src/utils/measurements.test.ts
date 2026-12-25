@@ -22,6 +22,14 @@ describe('actual garment measurements are optional and dimension-specific',()=>{
   expect(measurementFrameScale({category:'pants',measurements:measured({pantsInseam:60})})).toBe(1);
   expect(measurementFrameScale({category:'shoes',measurements:measured({shoeInsoleLength:25})})).toBe(1);
   expect(measurementFrameScale({category:'jewelry',measurements:measured({accessoryLength:50})})).toBe(1);
+  // down_jacket moved from 96cm long-coat bucket to 70cm regular outerwear bucket
+  expect(measurementFrameScale({category:'tops',subcategory:'down_jacket',name:'常规羽绒服',measurements:measured({garmentLength:70})})).toBe(1);
+  expect(measurementFrameScale({category:'tops',subcategory:'down_jacket',name:'长款羽绒服',measurements:measured({garmentLength:96})})).toBe(1);
+  expect(measurementFrameScale({category:'tops',subcategory:'hardshell',measurements:measured({garmentLength:77})})).toBeCloseTo(1.1,5);
+  expect(measurementFrameScale({category:'shoes',subcategory:'hiking_boots',measurements:measured({bootShaftHeight:40})})).toBe(1);
+  expect(measurementFrameScale({category:'shoes',subcategory:'hiking_boots',measurements:measured({shoeOutsoleLength:28})})).toBe(1);
+  expect(measurementFrameScale({category:'bags',subcategory:'hiking_backpack',measurements:measured({bagHeight:42})})).toBe(1);
+  expect(measurementFrameScale({category:'bags',subcategory:'suitcase',measurements:measured({bagHeight:48})})).toBe(1);
  });
  it('leaves legacy accepted collage pixel positions identical, enlarges only proven real length within board',()=>{
   const base=[{category:'tops',subcategory:'overcoat'},{category:'tops',subcategory:'sweater_knit'},{category:'pants',subcategory:'jeans'},{category:'shoes',subcategory:'loafers'}];

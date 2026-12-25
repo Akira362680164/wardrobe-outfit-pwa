@@ -1,5 +1,5 @@
 import type { ImageRef } from '../contract';
-import { measurementFrameScale } from './measurements';
+import { measurementFrameScale, usableGarmentMeasurements } from './measurements';
 
 export type CollageRole =
   | 'outer'
@@ -11,6 +11,42 @@ export type CollageRole =
   | 'hat'
   | 'accessory'
   | 'other';
+
+export type LayoutLayerRole = 'shell' | 'outer' | 'mid' | 'base';
+export type LayoutBodyZone =
+  | 'head'
+  | 'upper'
+  | 'one_piece'
+  | 'lower'
+  | 'feet'
+  | 'bag'
+  | 'ear'
+  | 'neck'
+  | 'wrist'
+  | 'waist'
+  | 'chest'
+  | 'other';
+
+export interface ImageForegroundBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fillRatio?: number;
+}
+
+export interface LayoutItem {
+  id?: string;
+  category?: string;
+  subcategory?: string;
+  name?: string;
+  measurements?: unknown;
+  warmth?: number;
+  layerRole?: LayoutLayerRole;
+  layerOrder?: number;
+  bodyZone?: LayoutBodyZone;
+  foregroundBox?: ImageForegroundBox;
+}
 
 export type CollageEmphasis = 'hero' | 'secondary' | 'accent';
 
@@ -51,7 +87,16 @@ const OUTER_TOP_SUBCATEGORIES = new Set([
   'jacket',
   'leather_jacket',
   'fur',
-  'cape', 'hardshell', 'softshell', 'wind_shell', 'down_vest', 'insulated_jacket', 'raincoat','blazer','bomber_jacket',
+  'cape',
+  'hardshell',
+  'softshell',
+  'wind_shell',
+  'down_vest',
+  'insulated_jacket',
+  'raincoat',
+  'blazer',
+  'bomber_jacket',
+  'fleece_jacket',
 ]);
 
 export function roleForCategory(category?: string, subcategory?: string): CollageRole {
@@ -77,50 +122,456 @@ export function roleForCategory(category?: string, subcategory?: string): Collag
   }
 }
 
-const SHELL_OUTERWEAR = new Set(['overcoat', 'trench_coat', 'down_jacket', 'padded_fleece', 'fur', 'cape','hardshell','softshell','wind_shell','insulated_jacket','raincoat','down_vest']);
-const MID_LAYERS = new Set(['sweater_knit', 'hoodie_sweatshirt', 'vest','fleece_jacket','cardigan','knit_turtleneck','knit_vest']);
+const SHELL_OUTERWEAR = new Set([
+  'overcoat',
+  'trench_coat',
+  'down_jacket',
+  'padded_fleece',
+  'fur',
+  'cape',
+  'hardshell',
+  'softshell',
+  'wind_shell',
+  'insulated_jacket',
+  'raincoat',
+  'down_vest',
+]);
 
-/** Select the appropriate visible upper-garment anchor for jewelry: a coat
- * before a jacket or inner top. This does NOT dictate the collage z-index.
- */
-function anchorPriority(role: CollageRole, subcategory?: string): number {
-  if (role === 'outer') return subcategory && SHELL_OUTERWEAR.has(subcategory) ? 40 : 30;
-  if (role === 'top') return subcategory && MID_LAYERS.has(subcategory) ? 20 : 10;
-  if (role === 'bottom') return 5;
-  if (role === 'one_piece') return 10;
-  if (role === 'other') return 15;
-  return 50;
+const ROLE_RANK: Record<LayoutLayerRole, number> = {
+  shell: 0,
+  outer: 1,
+  mid: 2,
+  base: 3,
+};
+
+const UPPER_SUBCATEGORY_RANK: Record<string, number> = {
+  // Rank 0: shell / weatherproof outermost
+  hardshell: 0,
+  raincoat: 0,
+  wind_shell: 0,
+  // Rank 1: heavy / structured outer
+  overcoat: 1,
+  trench_coat: 1,
+  down_jacket: 1,
+  fur: 1,
+  cape: 1,
+  padded_fleece: 1,
+  insulated_jacket: 1,
+  softshell: 1,
+  // Rank 2: jacket / blazer outer
+  suit_jacket: 2,
+  blazer: 2,
+  leather_jacket: 2,
+  denim_jacket: 2,
+  baseball_jacket: 2,
+  bomber_jacket: 2,
+  jacket: 2,
+  // Rank 3: mid insulation / cardigan / fleece
+  fleece_jacket: 3,
+  down_vest: 3,
+  cardigan: 3,
+  hoodie_sweatshirt: 3,
+  sweater_knit: 3,
+  vest: 3,
+  knit_vest: 3,
+  // Rank 4: shirt / blouse / turtleneck
+  shirt: 4,
+  shirt_oxford: 4,
+  shirt_dress: 4,
+  shirt_flannel: 4,
+  shirt_linen: 4,
+  blouse: 4,
+  knit_turtleneck: 4,
+  polo: 4,
+  // Rank 5: base layer / tee
+  t_shirt: 5,
+  base_layer: 5,
+  sports_top: 5,
+  camisole: 5,
+  tank_top: 5,
+  tube_top: 5,
+};
+
+const OUTER_CUE_RE = /外套|大衣|防风|厚|外穿|retro-?x|夹克|风衣/i;
+const INNER_CUE_RE = /内搭|打底|贴身|r1|薄款|排汗|base\s*layer/i;
+
+function heuristicUpperRank(item: LayoutItem): number {
+  if (item.subcategory && Object.prototype.hasOwnProperty.call(UPPER_SUBCATEGORY_RANK, item.subcategory)) {
+    return UPPER_SUBCATEGORY_RANK[item.subcategory]!;
+  }
+  const name = item.name ?? '';
+  if (OUTER_CUE_RE.test(name)) return 2;
+  if (INNER_CUE_RE.test(name)) return 5;
+  return 4;
+}
+
+function nameCueRank(item: LayoutItem): number {
+  const name = item.name ?? '';
+  const isOuter = OUTER_CUE_RE.test(name);
+  const isInner = INNER_CUE_RE.test(name);
+  if (isOuter && !isInner) return 0;
+  if (isInner && !isOuter) return 2;
+  return 1;
+}
+
+function garmentLengthHint(item: LayoutItem): number {
+  const m = usableGarmentMeasurements(item.measurements);
+  return m?.dimensionsCm.garmentLength ?? -1;
+}
+
+function stableItemKey(item: LayoutItem): string {
+  return `${item.id ?? ''}|${item.subcategory ?? ''}|${item.name ?? ''}`;
+}
+
+/** Deterministic outer -> inner ordering for upper-body garments.
+ * Explicit layerOrder/layerRole always win; fallback uses subcategory rank,
+ * garment cues/warmth/length, and a stable lexical key rather than itemIds order. */
+export function sortUpperIndices(items: readonly LayoutItem[], indices: readonly number[]): number[] {
+  const hasExplicit = indices.some((idx) => {
+    const it = items[idx];
+    return it && (typeof it.layerOrder === 'number' || it.layerRole !== undefined);
+  });
+
+  return [...indices].sort((aIdx, bIdx) => {
+    const a = items[aIdx]!;
+    const b = items[bIdx]!;
+
+    if (hasExplicit) {
+      const aOrder = typeof a.layerOrder === 'number' ? a.layerOrder : undefined;
+      const bOrder = typeof b.layerOrder === 'number' ? b.layerOrder : undefined;
+      const aRole = a.layerRole ? ROLE_RANK[a.layerRole] : undefined;
+      const bRole = b.layerRole ? ROLE_RANK[b.layerRole] : undefined;
+
+      // Primary explicit order when either provides layerOrder or layerRole
+      const aExplicit = aOrder !== undefined ? aOrder : aRole !== undefined ? aRole : 10 + heuristicUpperRank(a);
+      const bExplicit = bOrder !== undefined ? bOrder : bRole !== undefined ? bRole : 10 + heuristicUpperRank(b);
+      if (aExplicit !== bExplicit) return aExplicit - bExplicit;
+
+      // Secondary role tie-break if both shared same numeric layerOrder
+      if (aRole !== undefined && bRole !== undefined && aRole !== bRole) {
+        return aRole - bRole;
+      }
+    }
+
+    const aRank = heuristicUpperRank(a);
+    const bRank = heuristicUpperRank(b);
+    if (aRank !== bRank) return aRank - bRank;
+
+    const aCue = nameCueRank(a);
+    const bCue = nameCueRank(b);
+    if (aCue !== bCue) return aCue - bCue;
+
+    const aWarmth = typeof a.warmth === 'number' ? a.warmth : -1;
+    const bWarmth = typeof b.warmth === 'number' ? b.warmth : -1;
+    if (aWarmth !== bWarmth) return bWarmth - aWarmth;
+
+    const aLen = garmentLengthHint(a);
+    const bLen = garmentLengthHint(b);
+    if (aLen !== bLen) return bLen - aLen;
+
+    const keyCmp = stableItemKey(a).localeCompare(stableItemKey(b), 'zh-CN');
+    if (keyCmp !== 0) return keyCmp;
+    return aIdx - bIdx;
+  });
+}
+
+type AccessoryAnchor = 'ear' | 'neck' | 'wrist' | 'head' | 'waist' | 'chest' | 'shoes' | 'bag';
+type Rect = Pick<CollagePlacement, 'x' | 'y' | 'w' | 'h'>;
+
+const SUBCATEGORY_ANCHOR: Record<string, AccessoryAnchor> = {
+  // neck
+  necklace: 'neck',
+  pendant: 'neck',
+  tie: 'neck',
+  bow_tie: 'neck',
+  scarf: 'neck',
+  scarf_shawl: 'neck',
+  silk_scarf: 'neck',
+  neck_gaiter: 'neck',
+  // ear
+  earrings: 'ear',
+  // head
+  hair_accessory: 'head',
+  hair_tie: 'head',
+  glasses: 'head',
+  sunglasses: 'head',
+  // wrist / hands
+  bracelet_bangle: 'wrist',
+  ring: 'wrist',
+  watch: 'wrist',
+  gloves: 'wrist',
+  thermal_gloves: 'wrist',
+  cufflinks: 'wrist',
+  // waist
+  belt_chain: 'waist',
+  // chest
+  brooch: 'chest',
+  // feet
+  socks: 'shoes',
+  anklet: 'shoes',
+  legwarmers: 'shoes',
+};
+
+export function bodyZoneForItem(item: LayoutItem): LayoutBodyZone {
+  if (item.bodyZone) return item.bodyZone;
+  const role = roleForCategory(item.category, item.subcategory);
+  if (role === 'outer' || role === 'top') return 'upper';
+  if (role === 'one_piece') return 'one_piece';
+  if (role === 'bottom') return 'lower';
+  if (role === 'shoes') return 'feet';
+  if (role === 'bag') return 'bag';
+  if (role === 'hat') return 'head';
+  if (role === 'accessory') {
+    const anchor = accessoryAnchor(item, role);
+    if (anchor === 'shoes') return 'feet';
+    return anchor ?? 'other';
+  }
+  return 'other';
+}
+
+function isSockLike(item: LayoutItem): boolean {
+  return item.category !== 'shoes' && (item.subcategory === 'socks' || item.subcategory === 'anklet' || item.subcategory === 'legwarmers');
+}
+
+function usableForegroundBox(box?: ImageForegroundBox): ImageForegroundBox | undefined {
+  if (!box) return undefined;
+  if (
+    !Number.isFinite(box.x) || !Number.isFinite(box.y) ||
+    !Number.isFinite(box.w) || !Number.isFinite(box.h) ||
+    box.x < 0 || box.x > 1 || box.y < 0 || box.y > 1 ||
+    box.w <= 0 || box.w > 1 || box.h <= 0 || box.h > 1
+  ) {
+    return undefined;
+  }
+  if (box.fillRatio !== undefined && (!Number.isFinite(box.fillRatio) || box.fillRatio <= 0 || box.fillRatio > 1)) {
+    return undefined;
+  }
+  return box;
+}
+
+function visibleAreaScore(p: CollagePlacement, item: LayoutItem): number {
+  const fg = usableForegroundBox(item.foregroundBox);
+  const factor = fg ? (fg.fillRatio ?? fg.w * fg.h) : 1;
+  return p.w * p.h * factor;
+}
+
+function applyForegroundCompensation(p: CollagePlacement, item: LayoutItem): void {
+  const fg = usableForegroundBox(item.foregroundBox);
+  if (!fg) return;
+  const maxDim = Math.max(fg.w, fg.h);
+  if (fg.w >= 0.85 && fg.h >= 0.85) return;
+  const rawGain = 0.88 / Math.max(0.5, maxDim);
+  const gain = Math.min(1.25, Math.max(1.0, rawGain));
+  if (gain <= 1.001) return;
+  const w = round2(p.w * gain);
+  const h = round2(p.h * gain);
+  Object.assign(p, bounded(p.x + (p.w - w) / 2, p.y + (p.h - h) / 2, w, h));
+}
+
+function shouldUseGoldenPath(items: readonly LayoutItem[], roles: readonly CollageRole[]): boolean {
+  const count = items.length;
+  if (count === 0) return false;
+  const upperIndices = roles.flatMap((r, i) => (r === 'outer' || r === 'top' ? [i] : []));
+  const onePieceCount = roles.filter((r) => r === 'one_piece').length;
+  const lowerCount = roles.filter((r) => r === 'bottom').length;
+  const mainShoeCount = roles.filter((r, i) => r === 'shoes' && !isSockLike(items[i]!)).length;
+  const bagCount = roles.filter((r) => r === 'bag').length;
+  const otherAccCount = roles.filter((r, i) =>
+    r === 'hat' || r === 'other' || r === 'accessory' || (r === 'shoes' && isSockLike(items[i]!))
+  ).length;
+
+  // Standard 4-piece or 5-piece (with bag) editorial baseline
+  if (
+    upperIndices.length === 2 &&
+    onePieceCount === 0 &&
+    lowerCount === 1 &&
+    mainShoeCount === 1 &&
+    bagCount <= 1 &&
+    otherAccCount === 0
+  ) {
+    return true;
+  }
+
+  // Simple 1/2/3-piece sets (at most 2 upper garments, no accessory crowd)
+  if (count <= 3 && upperIndices.length <= 2) {
+    return true;
+  }
+
+  // 4-piece all-tops or legacy small sets without 3+ upper crowding or complex dress+outer
+  if (upperIndices.length >= 3) {
+    return false;
+  }
+  if (onePieceCount >= 1 && upperIndices.length >= 1 && count >= 5) {
+    return false;
+  }
+  if (otherAccCount >= 3) {
+    return false;
+  }
+
+  return true;
 }
 
 /**
  * 16:10主题纸面上的透明单品叠放布局，坐标均为画布百分比。
- * 槽位决定构图，平铺面积独立决定前后：大件打底、小件置前，同时控制遮挡。
- * 同角色替换时位置保持稳定。
+ * 槽位决定构图，平铺可见面积独立决定前后：大件打底、小件置前，同时控制遮挡。
+ * 路径 A 严格保留已验收的 4/5 件黄金比例并按语义层序排上装；
+ * 路径 B 为 3+ 上装、连衣裙+多层与多饰品提供无溢出横向分带布局。
  */
-type LayoutItem = { category?: string; subcategory?: string; name?: string; measurements?:unknown };
-
-export function buildCollageLayout(
-  items: LayoutItem[],
-): CollagePlacement[] {
+export function buildCollageLayout(items: LayoutItem[]): CollagePlacement[] {
   const count = items.length;
   if (count === 0) return [];
 
-  const roles = items.map((item) => roleForCategory(item.category, item.subcategory));
-  const templates = templatesForCount(count, roles);
-  const used = new Array<boolean>(count).fill(false);
+  const roles = items.map((item) => effectiveRole(item));
+  const useGolden = shouldUseGoldenPath(items, roles);
+
   const placements = new Array<CollagePlacement>(count);
+  const lockedBags = new Set<number>();
+
+  if (useGolden) {
+    assignGoldenTemplate(items, roles, placements);
+  } else {
+    assignAdaptiveBands(items, roles, placements, lockedBags);
+  }
+
+  fitGarmentFrames(items, placements, lockedBags);
+
+  if (count > 1) {
+    for (const p of placements) {
+      if (['outer', 'top', 'one_piece', 'bottom'].includes(p.role)) {
+        applyMeasurementScale(p, items[p.itemIndex]!);
+        applyForegroundCompensation(p, items[p.itemIndex]!);
+      }
+    }
+  }
+
+  const orderedUpper = sortUpperIndices(
+    items,
+    roles.flatMap((r, i) => (r === 'outer' || r === 'top' ? [i] : [])),
+  );
+  const upperAnchorIdx = orderedUpper[0];
+
+  placeSemanticAccessories(items, placements, lockedBags, upperAnchorIdx, !useGolden);
+
+  // The approved shoe adjustment is linear (not image manipulation): keep
+  // the same center, decrease width/height by 12%, and leave hit zones intact.
+  if (count > 1) {
+    for (const shoe of placements.filter((p) => p.role === 'shoes')) {
+      const w = round2(shoe.w * 0.88);
+      const h = round2(shoe.h * 0.88);
+      Object.assign(shoe, bounded(shoe.x + (shoe.w - w) / 2, shoe.y + (shoe.h - h) / 2, w, h));
+    }
+  }
+  if (count > 1) {
+    for (const p of placements.filter((p) => p.role === 'shoes' || p.role === 'bag')) {
+      applyMeasurementScale(p, items[p.itemIndex]!);
+      applyForegroundCompensation(p, items[p.itemIndex]!);
+    }
+  }
+
+  placements.forEach((p) => fitRotatedFrame(p));
+
+  // z-index is strictly independent of horizontal wearing order:
+  // larger visible silhouettes stay behind smaller items so coats never swallow inner layers.
+  const upperRankMap = new Map<number, number>();
+  orderedUpper.forEach((idx, rank) => upperRankMap.set(idx, rank));
+
+  [...placements]
+    .sort((a, b) => {
+      const diff = visibleAreaScore(b, items[b.itemIndex]!) - visibleAreaScore(a, items[a.itemIndex]!);
+      if (Math.abs(diff) > 0.01) return diff;
+      const aInner = upperRankMap.get(a.itemIndex) ?? (['outer', 'top', 'one_piece', 'bottom'].includes(a.role) ? -1 : 100);
+      const bInner = upperRankMap.get(b.itemIndex) ?? (['outer', 'top', 'one_piece', 'bottom'].includes(b.role) ? -1 : 100);
+      if (aInner !== bInner) return aInner - bInner;
+      return a.z - b.z;
+    })
+    .forEach((placement, index) => {
+      placement.z = index + 1;
+    });
+
+  return placements;
+}
+
+function effectiveRole(item: LayoutItem): CollageRole {
+  if (item.bodyZone) {
+    switch (item.bodyZone) {
+      case 'upper': return roleForCategory(item.category ?? 'tops', item.subcategory);
+      case 'one_piece': return 'one_piece';
+      case 'lower': return 'bottom';
+      case 'feet': return isSockLike(item) ? 'accessory' : 'shoes';
+      case 'bag': return 'bag';
+      case 'head': return 'hat';
+      case 'ear':
+      case 'neck':
+      case 'wrist':
+      case 'waist':
+      case 'chest': return 'accessory';
+      case 'other': return 'other';
+    }
+  }
+  return roleForCategory(item.category, item.subcategory);
+}
+
+function assignGoldenTemplate(
+  items: readonly LayoutItem[],
+  roles: readonly CollageRole[],
+  placements: CollagePlacement[],
+): void {
+  const count = items.length;
+  const templates = templatesForCount(count, [...roles]);
+  const used = new Array<boolean>(count).fill(false);
+
+  const upperSorted = sortUpperIndices(
+    items,
+    roles.flatMap((r, i) => (r === 'outer' || r === 'top' ? [i] : [])),
+  );
+  let upperCursor = 0;
+
+  // For standard 4/5-piece sets (2 uppers + 1 lower + 1 shoe), deterministically
+  // bind outer -> SLOT_COAT (slot 0) and inner -> SLOT_INNER_TOP (slot 2)
+  // even when both items share the same subcategory or role.
+  const isTwoUpperPair =
+    upperSorted.length === 2 &&
+    count >= 4 &&
+    roles.filter((r) => r === 'one_piece').length === 0 &&
+    roles.filter((r) => r === 'bottom').length === 1 &&
+    roles.filter((r) => r === 'shoes').length === 1;
 
   templates.forEach((slot, slotIndex) => {
     let picked = -1;
-    for (const role of slot.prefer) {
-      const found = roles.findIndex((candidate, idx) => !used[idx] && candidate === role);
-      if (found !== -1) {
-        picked = found;
-        break;
+    if (isTwoUpperPair && slotIndex === 0) {
+      picked = upperSorted[0]!;
+      upperCursor = 1;
+    } else if (isTwoUpperPair && slotIndex === 2) {
+      picked = upperSorted[1]!;
+      upperCursor = 2;
+    } else {
+      for (const role of slot.prefer) {
+        if (role === 'outer' || role === 'top') {
+          const nextSorted = upperSorted.find((idx) => !used[idx] && roles[idx] === role);
+          if (nextSorted !== undefined) {
+            picked = nextSorted;
+            break;
+          }
+          continue;
+        }
+        const found = roles.findIndex((candidate, idx) => !used[idx] && candidate === role);
+        if (found !== -1) {
+          picked = found;
+          break;
+        }
       }
-    }
-    if (picked === -1) {
-      picked = used.findIndex((flag) => !flag);
+      if (picked === -1) {
+        // Prefer remaining sorted upper garments over arbitrary index
+        while (upperCursor < upperSorted.length && used[upperSorted[upperCursor]!]) {
+          upperCursor += 1;
+        }
+        if (upperCursor < upperSorted.length) {
+          picked = upperSorted[upperCursor]!;
+          upperCursor += 1;
+        } else {
+          picked = used.findIndex((flag) => !flag);
+        }
+      }
     }
     if (picked === -1) return;
     used[picked] = true;
@@ -133,49 +584,195 @@ export function buildCollageLayout(
       h: round2(slot.h),
       rot: round2(slot.rot),
       z: slot.z,
-      role: roles[picked],
+      role: roles[picked]!,
       emphasis: slot.emphasis,
     };
   });
-
-  fitGarmentFrames(items, placements);
-  if(count>1) for(const p of placements.filter(p=>['outer','top','one_piece','bottom'].includes(p.role))) {
-    // Length references are category-specific, limited to a small adjustment
-    // of the approved frame. Preserve its center and intrinsic image ratio.
-    applyMeasurementScale(p,items[p.itemIndex]);
-  }
-  placeSemanticAccessories(items, placements);
-  // The approved shoe adjustment is linear (not image manipulation): keep
-  // the same center, decrease width/height by 12%, and leave hit zones intact.
-  if (count > 1) for (const shoe of placements.filter(p => p.role === 'shoes')) {
-    const w = round2(shoe.w * .88), h = round2(shoe.h * .88);
-    Object.assign(shoe, bounded(shoe.x + (shoe.w - w) / 2, shoe.y + (shoe.h - h) / 2, w, h));
-  }
-  if(count>1) for(const p of placements.filter(p=>p.role==='shoes'||p.role==='bag'))
-    applyMeasurementScale(p,items[p.itemIndex]);
-  // Ensure the actual rotated border box fits the 16:10 board, not just
-  // the axis-aligned template. Real image aspect ratios still use contain.
-  placements.forEach(p=>fitRotatedFrame(p));
-
-  // This is a fashion flat lay, not simulated wearing. Large silhouettes
-  // remain at the back; smaller pieces come forward so a coat cannot swallow
-  // the inner top or jewelry. Independent size/position preserve the layout.
-  [...placements].sort((a, b) => b.w * b.h - a.w * a.h || a.z - b.z)
-    .forEach((placement, index) => { placement.z = index + 1; });
-
-  return placements;
 }
 
-type AccessoryAnchor = 'ear' | 'neck' | 'wrist' | 'head' | 'waist' | 'chest' | 'shoes' | 'bag';
-type Rect = Pick<CollagePlacement, 'x' | 'y' | 'w' | 'h'>;
-const SUBCATEGORY_ANCHOR: Record<string, AccessoryAnchor> = {
-  earrings: 'ear', necklace: 'neck', bracelet_bangle: 'wrist', ring: 'wrist',
-  watch: 'wrist', gloves: 'wrist', hair_accessory: 'head', glasses: 'head',
-  brooch: 'chest', tie: 'neck', scarf: 'neck', scarf_shawl: 'neck', silk_scarf: 'neck',
-  belt_chain: 'waist', socks: 'shoes',
-};
+function assignAdaptiveBands(
+  items: readonly LayoutItem[],
+  roles: readonly CollageRole[],
+  placements: CollagePlacement[],
+  lockedBags: Set<number>,
+): void {
+  const upperSorted = sortUpperIndices(
+    items,
+    roles.flatMap((r, i) => (r === 'outer' || r === 'top' ? [i] : [])),
+  );
+  const onePieces = roles.flatMap((r, i) => (r === 'one_piece' ? [i] : []));
+  const lowers = roles.flatMap((r, i) => (r === 'bottom' ? [i] : []));
+  const shoes = roles.flatMap((r, i) => (r === 'shoes' ? [i] : []));
+  const bags = roles.flatMap((r, i) => (r === 'bag' ? [i] : []));
+  const others = roles.flatMap((r, i) => (r === 'other' ? [i] : []));
+  const restAcc = roles.flatMap((r, i) => (r === 'hat' || r === 'accessory' ? [i] : []));
+
+  let slotSeq = 0;
+  const assign = (
+    itemIndex: number,
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    rot: number,
+    emphasis: CollageEmphasis,
+  ) => {
+    const rect = bounded(x, y, round2(w), round2(h));
+    placements[itemIndex] = {
+      itemIndex,
+      slotIndex: slotSeq++,
+      x: rect.x,
+      y: rect.y,
+      w: rect.w,
+      h: rect.h,
+      rot: round2(rot),
+      z: slotSeq,
+      role: roles[itemIndex]!,
+      emphasis,
+    };
+  };
+
+  const hasLower = lowers.length > 0;
+  const hasOnePiece = onePieces.length > 0;
+  const upperCount = upperSorted.length;
+
+  // 1. Upper-body band (left -> right staggered by layer order)
+  if (hasOnePiece && upperCount >= 1) {
+    // Dress + outer/mid layers: layers staggered on left, dress occupies tall center-right hero zone
+    if (upperCount === 1) {
+      assign(upperSorted[0]!, 3, 5, 38, 82, -3, 'hero');
+    } else if (upperCount === 2) {
+      assign(upperSorted[0]!, 3, 5, 32, 79, -3, 'hero');
+      assign(upperSorted[1]!, 21, 16, 28, 66, -1, 'secondary');
+    } else {
+      const bandRight = 46;
+      const w = Math.max(20, Math.min(28, 36 - (upperCount - 2) * 3));
+      const span = Math.max(0, bandRight - 3 - w);
+      const step = upperCount > 1 ? span / (upperCount - 1) : 0;
+      upperSorted.forEach((idx, i) => {
+        const y = Math.min(28, 5 + i * 8);
+        const h = Math.max(52, 78 - i * 8);
+        const rot = -3 + (i / Math.max(1, upperCount - 1)) * 3.5;
+        assign(idx, 3 + i * step, y, w, h, rot, i === 0 ? 'hero' : 'secondary');
+      });
+    }
+
+    // Main one-piece dress occupies right-center vertical depth
+    onePieces.forEach((idx, i) => {
+      const x = hasLower ? 41 + i * 4 : Math.min(58, (upperCount === 1 ? 43 : 49) + i * 5);
+      const w = hasLower ? 30 : 38;
+      assign(idx, x, 5 + i * 3, w, 86, 2 + i, 'hero');
+    });
+  } else if (upperCount === 3 && (hasLower || bags.length > 0 || shoes.length > 0)) {
+    // Explicit 3-layer upper-body golden geometry (fixes Fig A & Fig C main push)
+    const layerSpecs = [
+      { x: 3, y: 4, w: 33, h: 80, rot: -3, emphasis: 'hero' as const },
+      { x: 21, y: 15, w: 30, h: 68, rot: -1, emphasis: 'secondary' as const },
+      { x: 38, y: 26, w: 26, h: 56, rot: 1.5, emphasis: 'secondary' as const },
+    ];
+    upperSorted.forEach((idx, i) => {
+      const spec = layerSpecs[i]!;
+      const item = items[idx]!;
+      const isLong = !EXPLICIT_SHORT.test(item.name ?? '') && (SHELL_OUTERWEAR.has(item.subcategory ?? '') || EXPLICIT_LONG.test(item.name ?? ''));
+      const h = i === 0 ? (isLong ? 84 : 76) : spec.h;
+      assign(idx, spec.x, spec.y, spec.w, h, spec.rot, spec.emphasis);
+    });
+  } else if (upperCount >= 3) {
+    // 4+ upper garments (with or without bottoms): dynamic step keeping every piece >= 20% wide
+    const bandRight = hasLower ? 64 : 96;
+    const minW = hasLower ? 20 : 22;
+    const w = Math.max(minW, Math.min(34, (bandRight - 3) * (hasLower ? 0.56 : 0.44) - Math.max(0, upperCount - 3) * 2.5));
+    const maxStart = Math.max(3, bandRight - w);
+    const step = upperCount > 1 ? (maxStart - 3) / (upperCount - 1) : 0;
+    upperSorted.forEach((idx, i) => {
+      const t = i / Math.max(1, upperCount - 1);
+      const y = 4 + t * (hasLower ? 24 : 22);
+      const h = Math.max(50, (hasLower ? 78 : 80) - t * 24);
+      const rot = -3 + t * 5;
+      assign(idx, 3 + i * step, y, w, h, rot, i === 0 ? 'hero' : 'secondary');
+    });
+  } else {
+    // 0–2 upper garments (complex accessory / dress combos)
+    upperSorted.forEach((idx, i) => {
+      if (i === 0) assign(idx, 4, 3, 46, 86, -4, 'hero');
+      else assign(idx, 32, 24, 36, 60, -1.5, 'secondary');
+    });
+    onePieces.forEach((idx, i) => {
+      assign(idx, 20 + i * 10, 4, 44, 86, -2 + i * 3, 'hero');
+    });
+  }
+
+  // 2. Lower-body band (right side, clear of upper garments)
+  lowers.forEach((idx, i) => {
+    const x = upperCount >= 3 ? 65 + i * 3 : hasOnePiece ? 67 + i * 3 : 58 + i * 3;
+    const w = upperCount >= 3 ? 31 : hasOnePiece ? 29 : 36;
+    const h = 70;
+    assign(idx, x, 6 + i * 3, w, h, 3.5 - i, 'secondary');
+  });
+
+  // 3. Shoes (anchored below lower hem / dress hem; fine-tuned in placeSemanticAccessories)
+  shoes.forEach((idx, i) => {
+    const item = items[idx]!;
+    const isLongBoot = ['long_boots', 'hiking_boots', 'rain_boots'].includes(item.subcategory ?? '');
+    const w = isLongBoot ? 23 : 32;
+    const h = isLongBoot ? 41 : 25;
+    const x = Math.min(96 - w, (hasOnePiece ? 72 : 65) + i * 6);
+    const y = isLongBoot ? 55 : 71;
+    assign(idx, x, y, w, h, i === 0 ? 2 : -2, 'accent');
+  });
+
+  // 4. Bags: when upperCount >= 3, retreat primary bag to outer bottom-left per approved UX decision
+  bags.forEach((idx, i) => {
+    const item = items[idx]!;
+    const sub = item.subcategory ?? '';
+    const small = sub === 'clutch';
+    const large = ['backpack', 'luggage', 'duffel_bag', 'hiking_backpack', 'suitcase'].includes(sub);
+    const w = small ? 19 : large ? 25 : 22;
+    const h = small ? 22 : large ? 38 : 28;
+    if (upperCount >= 3) {
+      if (i === 0) {
+        assign(idx, 2, 56, w, h, -2, 'accent');
+        lockedBags.add(idx);
+      } else {
+        assign(idx, Math.max(1, 98 - w), 40 + (i - 1) * 14, w, h, 2, 'accent');
+        lockedBags.add(idx);
+      }
+    } else if (hasOnePiece) {
+      assign(idx, i === 0 ? 2 : 76, i === 0 ? 58 : 44, w, h, i === 0 ? -2.5 : 2.5, 'accent');
+      if (i === 0) lockedBags.add(idx);
+    } else {
+      assign(idx, i === 0 ? 2 : 75, i === 0 ? 60 : 42, w, h, -3, 'accent');
+    }
+  });
+
+  // 5. Remaining accessories & hats (semantic anchors will refine positions)
+  restAcc.forEach((idx, i) => {
+    const slot = EXTRA_ACCENT_SLOTS[i % EXTRA_ACCENT_SLOTS.length]!;
+    assign(idx, slot.x, slot.y, slot.w, slot.h, slot.rot, 'accent');
+  });
+
+  // 6. Unknown / uncategorized items go to conservative bottom/side safe area (never hat slot!)
+  others.forEach((idx, i) => {
+    const slot = OTHER_SAFE_SLOTS[i % OTHER_SAFE_SLOTS.length]!;
+    assign(idx, slot.x, slot.y, slot.w, slot.h, slot.rot, 'accent');
+  });
+}
 
 function accessoryAnchor(item: LayoutItem, role: CollageRole): AccessoryAnchor | null {
+  if (item.bodyZone) {
+    switch (item.bodyZone) {
+      case 'ear':
+      case 'neck':
+      case 'wrist':
+      case 'head':
+      case 'waist':
+      case 'chest':
+      case 'bag': return item.bodyZone;
+      case 'feet': return 'shoes';
+      case 'other': return null;
+      default: break;
+    }
+  }
   if (role === 'hat') return 'head';
   if (role === 'shoes' || role === 'bag') return role;
   if (role !== 'accessory') return null;
@@ -184,182 +781,248 @@ function accessoryAnchor(item: LayoutItem, role: CollageRole): AccessoryAnchor |
   // genuine tops or invent a jewelry member from a color or generic note.
   const name = item.name ?? '';
   if (/耳饰|耳环|耳钉|耳坠|earrings?/i.test(name)) return 'ear';
-  if (/手链|手镯|手饰|腕表|手表|戒指|手套|bracelet|bangle|wristwatch|watch\b|gloves?|\bring\b/i.test(name)) return 'wrist';
-  if (/项链|颈链|围巾|丝巾|领带|披肩|necklace|scarf|shawl|necktie/i.test(name)) return 'neck';
-  if (/发饰|发夹|眼镜|hairpin|hair clip|glasses/i.test(name)) return 'head';
+  if (/手链|手镯|手饰|腕表|手表|戒指|手套|袖扣|bracelet|bangle|wristwatch|watch\b|gloves?|\bring\b|cufflink/i.test(name)) return 'wrist';
+  if (/项链|颈链|吊坠|围巾|丝巾|领带|领结|披肩|脖套|necklace|pendant|scarf|shawl|necktie|bow\s*tie|neck\s*gaiter/i.test(name)) return 'neck';
+  if (/发饰|发夹|发圈|发绳|眼镜|墨镜|太阳镜|hairpin|hair\s*clip|hair\s*tie|glasses|sunglasses/i.test(name)) return 'head';
   if (/腰带|腰链|belt/i.test(name)) return 'waist';
   if (/胸针|brooch/i.test(name)) return 'chest';
+  if (/短袜|长袜|脚链|袜套|socks?|anklet|legwarmer/i.test(name)) return 'shoes';
   return null;
 }
 
 const overlap = (a: Rect, b: Rect) =>
   Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x)) *
   Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+
 const bounded = (x: number, y: number, w: number, h: number): Rect => ({
   x: round2(Math.min(99 - w, Math.max(1, x))),
   y: round2(Math.min(99 - h, Math.max(1, y))),
-  w, h,
+  w,
+  h,
 });
 
-function applyMeasurementScale(p:CollagePlacement,item:LayoutItem) {
-  const scale=measurementFrameScale(item);
-  if(scale===1)return;
-  const w=round2(p.w*scale),h=round2(p.h*scale);
-  Object.assign(p,bounded(p.x+(p.w-w)/2,p.y+(p.h-h)/2,w,h));
+function innerCoreRect(r: Rect): Rect {
+  return {
+    x: r.x + r.w * 0.25,
+    y: r.y + r.h * 0.25,
+    w: r.w * 0.5,
+    h: r.h * 0.5,
+  };
 }
 
-const SHORT_TOPS = new Set(['t_shirt','polo','camisole','tank_top','tube_top']);
+function applyMeasurementScale(p: CollagePlacement, item: LayoutItem) {
+  const scale = measurementFrameScale(item);
+  if (scale === 1) return;
+  const w = round2(p.w * scale);
+  const h = round2(p.h * scale);
+  Object.assign(p, bounded(p.x + (p.w - w) / 2, p.y + (p.h - h) / 2, w, h));
+}
+
+const SHORT_TOPS = new Set(['t_shirt', 'polo', 'camisole', 'tank_top', 'tube_top']);
 const EXPLICIT_LONG = /长款|长裙|及踝|拖地|长风衣|\bmaxi\b|\blong(?:[- ](?:line|coat|dress|skirt))?\b/i;
 const EXPLICIT_SHORT = /短款|短裙|迷你裙|露脐|\bmini\b|\bcrop(?:ped)?\b/i;
 
-/** Frame proportions are a semantic size hint, never a resize of the file.
- * Preserve ordinary approved slots. Only atypical lengths / wrongly large
- * accessory slots get adjusted; actual pixels retain intrinsic aspect ratio.
- */
-function fitGarmentFrames(items: LayoutItem[], placements: CollagePlacement[]): void {
+function fitGarmentFrames(items: LayoutItem[], placements: CollagePlacement[], lockedBags: Set<number>): void {
   if (placements.length <= 1) return;
-  const mainCount=placements.filter(p=>['outer','top','one_piece','bottom'].includes(p.role)).length;
+  const mainCount = placements.filter((p) => ['outer', 'top', 'one_piece', 'bottom'].includes(p.role)).length;
   for (const p of placements) {
-    const item=items[p.itemIndex],sub=item.subcategory??'',name=item.name??'';
-    const isShort=EXPLICIT_SHORT.test(name),isLong=EXPLICIT_LONG.test(name);
-    let w=p.w,h=p.h;
-    if (p.role==='outer') {
-      const long=(!isShort && (SHELL_OUTERWEAR.has(sub)||isLong));
-      if(long && mainCount<=3 && p.emphasis!=='accent') h=Math.max(h,85);
-      if(!long) h=Math.min(h,79);
-    } else if(p.role==='one_piece') {
-      if(isShort) h=Math.min(h,75);
-      else if(mainCount<=3) h=Math.max(h,85);
-    } else if(p.role==='top') {
-      h=Math.min(h, SHORT_TOPS.has(sub)||isShort ? 69 : 78);
-    } else if(p.role==='bottom') {
-      if(item.category==='pants' && (sub.includes('shorts') || /短裤|热裤/.test(name))) {
-        h=Math.min(h,52);
-      } else if(item.category==='skirts') {
-        if(isShort) h=Math.min(h,53);
-        else if(isLong&&mainCount<=3) h=Math.max(h,80);
-        else h=Math.min(h,76);
-      } else if(mainCount<=3 && p.emphasis!=='accent') {
-        h=Math.max(h,68);
+    if (lockedBags.has(p.itemIndex)) continue;
+    const item = items[p.itemIndex]!;
+    const sub = item.subcategory ?? '';
+    const name = item.name ?? '';
+    const isShort = EXPLICIT_SHORT.test(name);
+    const isLong = EXPLICIT_LONG.test(name);
+    let w = p.w;
+    let h = p.h;
+    if (p.role === 'outer') {
+      const long = !isShort && (SHELL_OUTERWEAR.has(sub) || isLong);
+      if (long && mainCount <= 3 && p.emphasis !== 'accent') h = Math.max(h, 85);
+      if (!long) h = Math.min(h, 79);
+    } else if (p.role === 'one_piece') {
+      if (isShort) h = Math.min(h, 75);
+      else if (mainCount <= 3) h = Math.max(h, 85);
+    } else if (p.role === 'top') {
+      h = Math.min(h, SHORT_TOPS.has(sub) || isShort ? 69 : 78);
+    } else if (p.role === 'bottom') {
+      if (item.category === 'pants' && (sub.includes('shorts') || /短裤|热裤/.test(name))) {
+        h = Math.min(h, 52);
+      } else if (item.category === 'skirts') {
+        if (isShort) h = Math.min(h, 53);
+        else if (isLong && mainCount <= 3) h = Math.max(h, 80);
+        else h = Math.min(h, 76);
+      } else if (mainCount <= 3 && p.emphasis !== 'accent') {
+        h = Math.max(h, 68);
       }
-    } else if(p.role==='other') {
-      // Unknown/legacy category must not escape the card or become an
-      // enormous overlay. It is still present and can be opened.
-      w=Math.min(w,43);h=Math.min(h,72);
-    } else if(mainCount===0 || (p.role==='accessory' && !accessoryAnchor(item,p.role))) {
-      // Accessory-only outfits have no torso anchor; a balanced modest frame
-      // keeps all real items legible, with nothing invented.
-      const caps=p.role==='bag'?[34,54]:p.role==='hat'?[31,32]:p.role==='shoes'?[40,32]:[22,31];
-      w=Math.min(w,caps[0]);h=Math.min(h,caps[1]);
+    } else if (p.role === 'other') {
+      w = Math.min(w, 34);
+      h = Math.min(h, 48);
+    } else if (mainCount === 0 || (p.role === 'accessory' && !accessoryAnchor(item, p.role))) {
+      const caps = p.role === 'bag' ? [34, 54] : p.role === 'hat' ? [31, 32] : p.role === 'shoes' ? [40, 32] : [22, 31];
+      w = Math.min(w, caps[0]!);
+      h = Math.min(h, caps[1]!);
     }
-    if(w!==p.w||h!==p.h) Object.assign(p,bounded(p.x+(p.w-w)/2,p.y+(p.h-h)/2,w,h));
+    if (w !== p.w || h !== p.h) Object.assign(p, bounded(p.x + (p.w - w) / 2, p.y + (p.h - h) / 2, w, h));
   }
 }
 
-/** A percentage height is in H while a percentage width is in W=1.6H.
- * Compute the rotated AABB in both coordinates; scale the frame uniformly
- * only if it physically cannot fit, otherwise translate its center minimally.
- * 1% safety inset protects edges from rounding while preserving approved
- * garment positions. Nothing is cropped to fit.
- */
 function fitRotatedFrame(p: CollagePlacement): void {
-  const rad=Math.abs(p.rot)*Math.PI/180,c=Math.cos(rad),s=Math.sin(rad);
-  const box=(w:number,h:number)=>({w:c*w+s*h/COLLAGE_ASPECT_RATIO,h:c*h+s*w*COLLAGE_ASPECT_RATIO});
-  let w=p.w,h=p.h;
-  const original=box(w,h),limit=97.98;
-  const k=Math.min(1,limit/original.w,limit/original.h);
-  if(k<1){w=round2(w*k);h=round2(h*k);}
-  const aabb=box(w,h),inset=1.01;
-  const cx=Math.max(inset+aabb.w/2,Math.min(100-inset-aabb.w/2,p.x+p.w/2));
-  const cy=Math.max(inset+aabb.h/2,Math.min(100-inset-aabb.h/2,p.y+p.h/2));
-  p.x=round2(cx-w/2);p.y=round2(cy-h/2);p.w=w;p.h=h;
+  const rad = Math.abs(p.rot) * Math.PI / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const box = (w: number, h: number) => ({
+    w: c * w + s * h / COLLAGE_ASPECT_RATIO,
+    h: c * h + s * w * COLLAGE_ASPECT_RATIO,
+  });
+  let w = p.w;
+  let h = p.h;
+  const original = box(w, h);
+  const limit = 97.98;
+  const k = Math.min(1, limit / original.w, limit / original.h);
+  if (k < 1) {
+    w = round2(w * k);
+    h = round2(h * k);
+  }
+  const aabb = box(w, h);
+  const inset = 1.01;
+  const cx = Math.max(inset + aabb.w / 2, Math.min(100 - inset - aabb.w / 2, p.x + p.w / 2));
+  const cy = Math.max(inset + aabb.h / 2, Math.min(100 - inset - aabb.h / 2, p.y + p.h / 2));
+  p.x = round2(cx - w / 2);
+  p.y = round2(cy - h / 2);
+  p.w = w;
+  p.h = h;
 }
 
-/** Small items occupy zones of the actual visible upper-garment slot, not
- * arbitrary empty template cells. If several items share a zone, pick the
- * neighboring option with the least accessory-to-accessory overlap.
- * Without clothing (e.g. a jewelry-only collection) keep the normal template.
- */
-function placeSemanticAccessories(items: LayoutItem[], placements: CollagePlacement[]): void {
-  const upper = placements.filter(p => ['outer', 'top', 'one_piece'].includes(p.role))
-    .sort((a, b) => anchorPriority(b.role, items[b.itemIndex].subcategory) -
-      anchorPriority(a.role, items[a.itemIndex].subcategory) || b.w * b.h - a.w * a.h)[0];
-  const bottom = placements.find(p => p.role === 'bottom');
-  const anchor = upper ?? bottom;
+function placeSemanticAccessories(
+  items: LayoutItem[],
+  placements: CollagePlacement[],
+  lockedBags: Set<number>,
+  upperAnchorIdx: number | undefined,
+  penalizeCoreOverlap: boolean,
+): void {
+  const primaryUpper = upperAnchorIdx !== undefined ? placements[upperAnchorIdx] : undefined;
+  const onePiece = placements.find((p) => p.role === 'one_piece');
+  const bottom = placements.find((p) => p.role === 'bottom');
+  const anchor = primaryUpper ?? onePiece ?? bottom;
   if (!anchor) return;
+
+  const coreGarments = placements
+    .filter((p) => ['outer', 'top', 'one_piece', 'bottom'].includes(p.role))
+    .map(innerCoreRect);
+
   const taken: Rect[] = [];
-  const ax = anchor.x, ay = anchor.y, aw = anchor.w, ah = anchor.h;
+  for (const idx of lockedBags) {
+    const bp = placements[idx];
+    if (bp) taken.push({ x: bp.x, y: bp.y, w: bp.w, h: bp.h });
+  }
+
+  const ax = anchor.x;
+  const ay = anchor.y;
+  const aw = anchor.w;
+  const ah = anchor.h;
   const anchorCenter = ax + aw / 2;
-  // Preserve the accepted footprint of ordinary 4/5-piece fits. When a
-  // necklace or watch displaces a bag's generic slot, put it back at a side.
+
   const order: AccessoryAnchor[] = ['shoes', 'bag', 'ear', 'head', 'neck', 'wrist', 'chest', 'waist'];
-  const entries = placements.flatMap(p => {
-    const kind = accessoryAnchor(items[p.itemIndex], p.role);
-    return kind ? [{p, kind, item: items[p.itemIndex]}] : [];
-  }).sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-  for (const {p, kind, item} of entries) {
-    let candidates: Rect[] = [];
+  const entries = placements
+    .flatMap((p) => {
+      if (lockedBags.has(p.itemIndex)) return [];
+      const kind = accessoryAnchor(items[p.itemIndex]!, p.role);
+      return kind ? [{ p, kind, item: items[p.itemIndex]! }] : [];
+    })
+    .sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+
+  for (const { p, kind, item } of entries) {
+    const candidates: Rect[] = [];
     const rect = (x: number, y: number, w: number, h: number) => bounded(x, y, w, h);
     switch (kind) {
       case 'shoes': {
-        // Real shoes stay near the feet / lower hems; retain approved slots
-        // for normal sets and never turn tiny socks into hero-size objects.
-        const socks = item.subcategory === 'socks', longBoot = ['long_boots','hiking_boots','rain_boots'].includes(item.subcategory??'');
-        if (!socks && !longBoot && p.y >= 60 && p.w <= 43) candidates.push(p);
-        const w = socks ? 13 : longBoot ? 23 : 36, h = socks ? 17 : longBoot ? 41 : 26;
+        const socks = isSockLike(item);
+        const longBoot = ['long_boots', 'hiking_boots', 'rain_boots'].includes(item.subcategory ?? '');
+        if (!socks && !longBoot && p.y >= 60 && p.w <= 43) candidates.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+        const w = socks ? 13 : longBoot ? 23 : 36;
+        const h = socks ? 17 : longBoot ? 41 : 26;
         const y = longBoot ? 56 : 70;
-        const bx = bottom ? bottom.x + bottom.w * .55 - w / 2 : ax + aw * .8;
-        candidates.push(rect(bx, y, w, h), rect(58, y+2, w, h), rect(23, y+6, w, h));
+        const refFoot = bottom ?? onePiece;
+        const bx = refFoot ? refFoot.x + refFoot.w * 0.55 - w / 2 : ax + aw * 0.8;
+        candidates.push(rect(bx, y, w, h), rect(68, y + 1, w, h), rect(58, y + 2, w, h), rect(23, y + 6, w, h));
         break;
       }
       case 'bag': {
-        const small=item.subcategory==='clutch', large=['backpack','luggage','duffel_bag','hiking_backpack','suitcase'].includes(item.subcategory??'');
-        const w=small?19:large?28:24,h=small?22:large?40:30;
-        if (!small&&!large&&p.w <= 27 && p.y >= 48 && (p.x <= 16 || p.x >= 66)) candidates.push(p);
-        candidates.push(rect(ax - 2, ay + ah * .66, w, h), rect(75, 42, w, h), rect(1, 45, w, h));
+        const small = item.subcategory === 'clutch';
+        const large = ['backpack', 'luggage', 'duffel_bag', 'hiking_backpack', 'suitcase'].includes(item.subcategory ?? '');
+        const w = small ? 19 : large ? 28 : 24;
+        const h = small ? 22 : large ? 40 : 30;
+        if (!small && !large && p.w <= 27 && p.y >= 48 && (p.x <= 16 || p.x >= 66)) {
+          candidates.push({ x: p.x, y: p.y, w: p.w, h: p.h });
+        }
+        candidates.push(rect(ax - 2, ay + ah * 0.66, w, h), rect(75, 42, w, h), rect(1, 45, w, h));
         break;
       }
       case 'ear':
-        // Left of the shoulder / collar, as requested, rather than a ring in
-        // the shoe or handbag slot. A pair of earrings stays a single asset.
-        candidates.push(rect(ax - 3, ay + ah * .09, 11, 16),
-          rect(ax - 3, ay + ah * .25, 11, 16),
-          rect(ax + aw * .16 - 6, ay - 2, 11, 16));
+        candidates.push(
+          rect(ax - 3, ay + ah * 0.09, 11, 16),
+          rect(ax - 3, ay + ah * 0.25, 11, 16),
+          rect(ax + aw * 0.16 - 6, ay - 2, 11, 16),
+        );
         break;
       case 'head':
-        candidates.push(rect(anchorCenter + 9, ay - 4, 22, 20), rect(anchorCenter - 7, ay - 5, 22, 20),
-          rect(anchorCenter - 24, ay - 5, 22, 20));
+        candidates.push(
+          rect(anchorCenter + 9, ay - 4, 22, 20),
+          rect(anchorCenter - 7, ay - 5, 22, 20),
+          rect(anchorCenter - 24, ay - 5, 22, 20),
+        );
         break;
       case 'neck': {
-        const scarf = /scarf|shawl|tie/i.test(item.subcategory ?? '') || /围巾|丝巾|领带|披肩/.test(item.name ?? '');
-        const w = scarf ? 23 : 15, h = scarf ? 24 : 20;
-        candidates.push(rect(anchorCenter + 3 - w / 2, ay + ah * .06, w, h),
-          rect(anchorCenter + 12 - w / 2, ay + ah * .04, w, h),
-          rect(anchorCenter - 13 - w / 2, ay + ah * .12, w, h));
+        const scarf = /scarf|shawl|tie|gaiter/i.test(item.subcategory ?? '') || /围巾|丝巾|领带|领结|披肩|脖套/.test(item.name ?? '');
+        const w = scarf ? 23 : 15;
+        const h = scarf ? 24 : 20;
+        candidates.push(
+          rect(anchorCenter + 3 - w / 2, ay + ah * 0.06, w, h),
+          rect(anchorCenter + 12 - w / 2, ay + ah * 0.04, w, h),
+          rect(anchorCenter - 13 - w / 2, ay + ah * 0.12, w, h),
+        );
         break;
       }
       case 'wrist': {
-        // Beneath the sleeve cuff; a sleeveless/short top has a higher arm line.
-        const longSleeve = anchor.role === 'outer' || ['sweater_knit','hoodie_sweatshirt','shirt','blouse'].includes(items[anchor.itemIndex].subcategory ?? '');
-        const cuffY = ay + ah * (longSleeve ? .71 : .52);
-        const w = item.subcategory === 'gloves' ? 19 : 12, h = item.subcategory === 'gloves' ? 23 : 17;
-        candidates.push(rect(ax + aw * .86 - w/2, cuffY, w, h),
-          rect(ax + aw * .13 - w/2, cuffY, w, h),
-          rect(ax + aw * .91 - w/2, cuffY + 11, w, h));
+        const sub = items[anchor.itemIndex]?.subcategory ?? '';
+        const longSleeve = anchor.role === 'outer' || ['sweater_knit', 'hoodie_sweatshirt', 'shirt', 'blouse', 'cardigan', 'fleece_jacket'].includes(sub);
+        const cuffY = ay + ah * (longSleeve ? 0.71 : 0.52);
+        const isGlove = item.subcategory === 'gloves' || item.subcategory === 'thermal_gloves';
+        const w = isGlove ? 19 : 12;
+        const h = isGlove ? 23 : 17;
+        candidates.push(
+          rect(ax + aw * 0.86 - w / 2, cuffY, w, h),
+          rect(ax + aw * 0.13 - w / 2, cuffY, w, h),
+          rect(ax + aw * 0.91 - w / 2, cuffY + 11, w, h),
+        );
         break;
       }
       case 'chest':
-        candidates.push(rect(anchorCenter - 14, ay + ah*.25, 11, 15), rect(anchorCenter + 5, ay + ah*.22, 11, 15));
+        candidates.push(
+          rect(anchorCenter - 14, ay + ah * 0.25, 11, 15),
+          rect(anchorCenter + 5, ay + ah * 0.22, 11, 15),
+        );
         break;
       case 'waist':
-        candidates.push(rect(anchorCenter - 11, ay + ah*.48, 22, 12), rect(anchorCenter + 4, ay + ah*.50, 22, 12));
+        candidates.push(
+          rect(anchorCenter - 11, ay + ah * 0.48, 22, 12),
+          rect(anchorCenter + 4, ay + ah * 0.50, 22, 12),
+        );
         break;
     }
     if (!candidates.length) continue;
-    const penalty = (rect: Rect) => taken.reduce((sum, prior) => sum + overlap(rect, prior), 0) / (rect.w * rect.h);
-    const best = candidates.reduce((best, candidate) => penalty(candidate) < penalty(best) - .02 ? candidate : best);
+
+    const penalty = (cand: Rect) => {
+      const area = cand.w * cand.h;
+      const accOverlap = taken.reduce((sum, prior) => sum + overlap(cand, prior), 0) / area;
+      if (!penalizeCoreOverlap || kind === 'bag' || kind === 'shoes') return accOverlap;
+      const coreOverlap = coreGarments.reduce((sum, core) => sum + overlap(cand, core), 0) / area;
+      return accOverlap + coreOverlap * 0.35;
+    };
+
+    const best = candidates.reduce((bestCand, candidate) =>
+      penalty(candidate) < penalty(bestCand) - 0.02 ? candidate : bestCand,
+    );
     Object.assign(p, best, { emphasis: 'accent' as const });
-    // Small ornaments shouldn't all be tilted like clothing cutouts.
     if (!['shoes', 'bag', 'head'].includes(kind)) p.rot = 0;
     taken.push(best);
   }
@@ -411,13 +1074,11 @@ function templatesForCount(count: number, roles: CollageRole[]): CollageSlotTemp
     if (count === 3) {
       return roles.includes('shoes') ? TEMPLATE_3_ACCENT : TEMPLATE_3_INNER;
     }
-    return TEMPLATES[count];
+    return TEMPLATES[count]!;
   }
   return TEMPLATE_8_BASE.concat(buildExtraSlots(count - 8));
 }
 
-// 保留既有的左外套、右裤、错落内搭和鞋包的位置。轻微错开并缩小小件，
-// 减少相邻主件大面积互相遮挡，让裤脚与鞋的轮廓更完整。
 const SLOT_COAT = makeSlot(4, 3, 46, 91, -4, 1, OUTER_FIRST, 'hero');
 const SLOT_PANTS = makeSlot(57, 6, 37, 70, 4, 2, BOTTOM_FIRST, 'secondary');
 const SLOT_INNER_TOP = makeSlot(34, 26, 38, 60, -1.5, 3, TOP_FIRST, 'secondary');
@@ -486,11 +1147,18 @@ const EXTRA_ACCENT_SLOTS: Array<{ x: number; y: number; w: number; h: number; ro
   { x: 80, y: 20, w: 19, h: 20, rot: -4 },
 ];
 
+const OTHER_SAFE_SLOTS: Array<{ x: number; y: number; w: number; h: number; rot: number }> = [
+  { x: 40, y: 66, w: 22, h: 28, rot: 2 },
+  { x: 72, y: 36, w: 22, h: 28, rot: -2 },
+  { x: 20, y: 68, w: 22, h: 26, rot: 1.5 },
+  { x: 42, y: 36, w: 22, h: 26, rot: -1.5 },
+];
+
 function buildExtraSlots(extraCount: number): CollageSlotTemplate[] {
   const extras: CollageSlotTemplate[] = [];
   const perSlot = [HAT_FIRST, SHOE_FIRST, BAG_FIRST, ACCESSORY_FIRST, ANY];
   for (let index = 0; index < extraCount; index += 1) {
-    const base = EXTRA_ACCENT_SLOTS[index % EXTRA_ACCENT_SLOTS.length];
+    const base = EXTRA_ACCENT_SLOTS[index % EXTRA_ACCENT_SLOTS.length]!;
     const cycle = Math.floor(index / EXTRA_ACCENT_SLOTS.length);
     const shift = cycle * 2;
     extras.push(
@@ -501,7 +1169,7 @@ function buildExtraSlots(extraCount: number): CollageSlotTemplate[] {
         base.h,
         base.rot + (cycle % 2 === 0 ? 0 : 1.5),
         9 + index,
-        perSlot[index % perSlot.length],
+        perSlot[index % perSlot.length]!,
         'accent',
       ),
     );

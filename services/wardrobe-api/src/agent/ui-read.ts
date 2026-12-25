@@ -1,7 +1,22 @@
 import { projectGarmentReview } from "../workspace/garment-review.js";
 import { getColorHueFamily, COLOR_HUE_GROUPS } from "@wardrobe/domain-catalog";
 import { z } from "zod";
-import { GarmentMeasurementsSchema, ImageProvenanceSchema, WeatherLocationRefSchema, type WorkspaceEntity } from "@wardrobe/cloud-contracts";
+import {
+  GarmentMeasurementsSchema,
+  GarmentObservationSchema,
+  GarmentWearProfileSchema,
+  ImageForegroundBoxSchema,
+  ImageProvenanceSchema,
+  MAX_OBSERVATION_HIGHLIGHTS,
+  OutfitLayoutMembersSchema,
+  WardrobePreferenceProfileSchema,
+  WardrobePreferenceProfileType,
+  WeatherLocationRefSchema,
+  type GarmentObservation,
+  type GarmentObservationHighlight,
+  type OutfitLayoutMember,
+  type WorkspaceEntity,
+} from "@wardrobe/cloud-contracts";
 import { WorkspaceApiError } from "../workspace/errors.js";
 import type { WorkspaceQueryService, WorkspaceResource } from "../workspace/query-service.js";
 
@@ -34,6 +49,7 @@ export const UI_READ_ARGS = {
   listPackingLists:noArgs,getPackingList:z.object({tripSlug:idSchema}).strict(),
   listWishlist:z.object({filter:z.object({status:wishlistStatus.optional(),verdict:verdict.optional()}).strict().optional()}).strict(),
   getWishlistItem:single,
+  getWardrobeProfile:noArgs,
 } as const;
 
 export function visibleUiAsset(resource: string, e: WorkspaceEntity, assetId: string, variant?: "original" | "thumbnail") {
@@ -64,13 +80,14 @@ export function visibleFields(resource: string, e: WorkspaceEntity): string[] {
 export function uiImages(resource: string, e: WorkspaceEntity, scopes: string[]) {
   if (!scopes.includes("images:read")) return [];
   const fields = visibleFields(resource, e);
-  const refs = new Map<string,{variants:Set<"original"|"thumbnail">; isPrimary:boolean}>();
+  const refs = new Map<string,{variants:Set<"original"|"thumbnail">; isPrimary:boolean; foregroundBox?: unknown}>();
   for (const field of fields) {
     const ref=e.assetRefs?.[field];
     if (!ref?.variants.length) continue;
     const entry=refs.get(ref.assetId) ?? {variants:new Set<"original"|"thumbnail">(),isPrimary:false};
     for (const variant of ref.variants) entry.variants.add(variant);
     entry.isPrimary ||= field === fields[0];
+    if (entry.foregroundBox === undefined && ref.foregroundBox !== undefined) entry.foregroundBox = ref.foregroundBox;
     refs.set(ref.assetId,entry);
   }
   const selected = typeof e.payload.primaryImageAssetId === "string" && refs.has(e.payload.primaryImageAssetId) ? e.payload.primaryImageAssetId : undefined;
@@ -79,7 +96,8 @@ export function uiImages(resource: string, e: WorkspaceEntity, scopes: string[])
     const url=(variant:string)=>`./wardrobe-assets/${resource}/${e.id}/${assetId}/${variant}`;
     // Only expose provenance for the exact currently bound, authorized asset.
     const provenance=ImageProvenanceSchema.safeParse(rec(e.payload.imageProvenanceByAssetId)[assetId]);
-    return {assetId,thumbUrl:url(ref.variants.has("thumbnail")?"thumbnail":"original"),originalUrl:url(ref.variants.has("original")?"original":"thumbnail"),expiresAt:"9999-12-31T23:59:59Z",isPrimary:assetId===primary,...(provenance.success?{provenance:provenance.data}:{})};
+    const foregroundBox=ImageForegroundBoxSchema.safeParse(ref.foregroundBox);
+    return {assetId,thumbUrl:url(ref.variants.has("thumbnail")?"thumbnail":"original"),originalUrl:url(ref.variants.has("original")?"original":"thumbnail"),expiresAt:"9999-12-31T23:59:59Z",isPrimary:assetId===primary,...(provenance.success?{provenance:provenance.data}:{}),...(foregroundBox.success?{foregroundBox:foregroundBox.data}:{})};
   });
 }
 
@@ -95,12 +113,48 @@ function base(e: WorkspaceEntity, resource: string, scopes: string[]) {
     createdAt:e.createdAt, updatedAt:e.updatedAt,
   };
 }
-export function projectGarment(e: WorkspaceEntity, scopes: string[]) {
+function parseObservations(raw: unknown): GarmentObservation[] {
+  return arr(raw).flatMap((entry) => {
+    const parsed = GarmentObservationSchema.safeParse(entry);
+    return parsed.success ? [parsed.data] : [];
+  });
+}
+function observationHighlights(observations: GarmentObservation[]): GarmentObservationHighlight[] {
+  return observations
+    .filter((o) => !o.resolvedAt)
+    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+    .slice(0, MAX_OBSERVATION_HIGHLIGHTS)
+    .map((o) => ({
+      id: o.id,
+      recordedAt: o.recordedAt,
+      ...(o.observedAt ? { observedAt: o.observedAt } : {}),
+      source: o.source,
+      ...(o.topic ? { topic: o.topic } : {}),
+      ...(o.sentiment ? { sentiment: o.sentiment } : {}),
+      ...(o.context?.scene ? { scene: o.context.scene } : {}),
+      note: o.note,
+    }));
+}
+export function filterLayoutMembers(raw: unknown, itemIds: readonly string[]): OutfitLayoutMember[] | undefined {
+  const parsed = OutfitLayoutMembersSchema.safeParse(raw);
+  if (!parsed.success) return undefined;
+  const allowed = new Set(itemIds);
+  const filtered = parsed.data.filter((m) => allowed.has(m.garmentId));
+  return filtered.length ? filtered : undefined;
+}
+export function projectGarment(e: WorkspaceEntity, scopes: string[], opts: { includeFullObservations?: boolean } = {}) {
   const p=e.payload, a=rec(p.aiStyleAdvice);
   // Do not expose malformed historic values or unknowable data as verified cm.
   const measurements=GarmentMeasurementsSchema.safeParse(p.measurements);
+  const wearProfile=GarmentWearProfileSchema.safeParse(p.wearProfile);
+  const observations=parseObservations(p.observations);
+  const highlights=observationHighlights(observations);
   return {
-    ...base(e,"garments",scopes), ...(measurements.success ? {measurements:measurements.data} : {}), formality:num(p.formality), warmth:num(p.warmth), fitNotes:opt(p.fitNotes), locationId:str(p.locationId,"home"),
+    ...base(e,"garments",scopes), ...(measurements.success ? {measurements:measurements.data} : {}),
+    ...(wearProfile.success ? {wearProfile:wearProfile.data} : {}),
+    ...(observations.length ? {observationCount:observations.length} : {}),
+    ...(opts.includeFullObservations ? (observations.length ? {observations} : {}) : (highlights.length ? {observationHighlights:highlights} : {})),
+    formality:num(p.formality), warmth:num(p.warmth), fitNotes:opt(p.fitNotes), locationId:str(p.locationId,"home"),
     status:status.safeParse(p.status).data ?? "active", wornDates:texts(p.wornDates), ...projectGarmentReview(p),
     aiStyleAdvice:typeof a.summary==="string" ? {summary:a.summary,scenes:texts(a.scenes),pairingTips:texts(a.pairingTips),avoidTips:texts(a.avoidTips),generatedAt:str(a.generatedAt)} : undefined,
   };
@@ -127,10 +181,12 @@ export function resolveUiGarmentIds(values: unknown, garments: WorkspaceEntity[]
 export function projectOutfit(e: WorkspaceEntity, scopes: string[], garments: WorkspaceEntity[]) {
   const p=e.payload;
   const images=uiImages("outfits",e,scopes);
+  const itemIds=resolveUiGarmentIds(p.garmentIds ?? p.legacyItemIds ?? p.itemIds,garments);
+  const layoutMembers=filterLayoutMembers(p.layoutMembers,itemIds);
   return {id:e.id,revision:e.revision,name:str(p.name),scene:str(p.activity,str(p.scene)),favorite:p.favorite===true,source:p.source==="ai" || p.source==="ai_generated" ? "ai_generated" : "real_photo",
     coverImage:images.find(r=>r.isPrimary) ?? null,
     images,
-    itemIds:resolveUiGarmentIds(p.garmentIds ?? p.legacyItemIds ?? p.itemIds,garments),createdAt:e.createdAt,updatedAt:e.updatedAt};
+    itemIds,...(layoutMembers?{layoutMembers}:{}),createdAt:e.createdAt,updatedAt:e.updatedAt};
 }
 export function projectWishlist(e: WorkspaceEntity, scopes:string[], garments:WorkspaceEntity[]) {
   const p=e.payload, a=rec(p.aiAssessment ?? p.assessment);
@@ -139,16 +195,22 @@ export function projectWishlist(e: WorkspaceEntity, scopes:string[], garments:Wo
     ...base(e,"wishlist",scopes), status:p.purchased===true ? "purchased" : wishlistStatus.safeParse(p.status).data ?? "interested", convertedGarmentId:converted,
     assessment:typeof a.summary==="string" ? { score:num(a.score),verdict:verdict.safeParse(a.verdict).data ?? "unknown",summary:a.summary,
       matchReasons:texts(a.matchReasons),conflictReasons:texts(a.conflictReasons),similarOwnedItemIds:resolveUiGarmentIds(a.similarOwnedItemIds,garments),
-      suggestedOutfits:arr(a.suggestedOutfits).map(rec).map(x=>({title:str(x.title),itemIds:resolveUiGarmentIds(x.itemIds,garments),reason:str(x.reason)})),generatedAt:str(a.generatedAt) } : undefined
+      suggestedOutfits:arr(a.suggestedOutfits).map(rec).map(x=>{
+        const soIds=resolveUiGarmentIds(x.itemIds,garments);
+        const soLayout=filterLayoutMembers(x.layoutMembers,soIds);
+        return {title:str(x.title),itemIds:soIds,reason:str(x.reason),...(soLayout?{layoutMembers:soLayout}:{})};
+      }),generatedAt:str(a.generatedAt) } : undefined
   };
 }
 export function projectPlan(e: WorkspaceEntity, relations: UiRelations) {
   const p=e.payload, worn=p.status==="worn"||p.worn===true;
   const outfit=relations.outfits.find(o=>o.id===(worn ? p.actualOutfitId ?? p.outfitId : p.outfitId));
   const itemIds=resolveUiGarmentIds(worn && Array.isArray(p.actualGarmentIds) ? p.actualGarmentIds : p.garmentIds ?? p.itemIds ?? outfit?.payload.garmentIds ?? outfit?.payload.legacyItemIds ?? outfit?.payload.itemIds,relations.garments);
+  const rawLayout=worn ? (p.actualLayoutMembers ?? p.layoutMembers ?? outfit?.payload.layoutMembers) : (p.layoutMembers ?? outfit?.payload.layoutMembers);
+  const layoutMembers=filterLayoutMembers(rawLayout,itemIds);
   return { id:e.id, revision:e.revision, date:str(p.date), role:p.isPrimary===true || (p.isPrimary===undefined && p.role==="primary") ? "primary" : "backup",
     status:worn ? "worn" : p.status==="skipped" ? "skipped" : "planned",
-    title:str(p.title,str(outfit?.payload.name,"穿搭计划")), scene:opt(p.scene) ?? opt(outfit?.payload.activity), outfitId:outfit?.id, itemIds, notes:opt(p.notes), updatedAt:e.updatedAt };
+    title:str(p.title,str(outfit?.payload.name,"穿搭计划")), scene:opt(p.scene) ?? opt(outfit?.payload.activity), outfitId:outfit?.id, itemIds, ...(layoutMembers?{layoutMembers}:{}), notes:opt(p.notes), updatedAt:e.updatedAt };
 }
 export function hasPackingList(e: WorkspaceEntity): boolean {
   return e.payload.packingEnabled === true || (e.payload.packingEnabled !== false && arr(e.payload.packingChecklist ?? e.payload.packingChecklistItems).length > 0);
@@ -184,16 +246,39 @@ export async function readUiAction(action:string,args:Record<string,unknown>,ctx
     noArgs.parse(args); const syncVersion=await sync(), updatedAt=new Date().toISOString();
     return action==="getConnectionStatus" ? {mode:ctx.mode,connected:true,scopes:ctx.scopes,syncVersion,lastSyncedAt:updatedAt} : {syncVersion,updatedAt};
   }
-  if(action==="getGarment"){return projectGarment(await detail(ctx,"garments",single.parse(args).id),ctx.scopes);}
+  if(action==="getGarment"){return projectGarment(await detail(ctx,"garments",single.parse(args).id),ctx.scopes,{includeFullObservations:true});}
+  if(action==="getWardrobeProfile"){
+    noArgs.parse(args);
+    const profiles=await allUiEntities(ctx,"profiles");
+    const row=profiles.find(e=>e.payload.profileType===WardrobePreferenceProfileType);
+    if(!row)return {exists:false,revision:0,profile:{},updatedAt:null};
+    const {profileType:_pt,updatedAt:_ua,...rest}=row.payload;
+    const parsed=WardrobePreferenceProfileSchema.safeParse(rest);
+    return {exists:true,revision:row.revision,profile:parsed.success?parsed.data:{},updatedAt:row.updatedAt};
+  }
   if(action==="listGarments"){
     const input=listGarmentsArgs.parse(args), filter=input.filter??{}, q=filter.query?.trim().toLowerCase();
-    const all=(await allUiEntities(ctx,"garments")).map(e=>projectGarment(e,ctx.scopes));
-    const filtered=all.filter(g=>(!q || [g.name,g.material,g.notes,g.category,g.subcategory,g.productColorName,g.productColorCode].join(" ").toLowerCase().includes(q)) &&
-      (filter.needsReview===undefined || (g.needsReview===true)===filter.needsReview) && (!filter.category || g.category===filter.category) && (!filter.subcategory || g.subcategory===filter.subcategory) && (!filter.colorFamily || [g.colors.primary,...(g.colors.accents??[]),...(g.colors.primaries??[])].some(c=>typeof c==="string" && getColorHueFamily(c)===filter.colorFamily)) && (!filter.status || g.status===filter.status) && (!filter.locationId || g.locationId===filter.locationId)
-      && (!filter.season || g.seasons.includes(filter.season)||g.seasons.includes("all"))
-      && (!filter.color || [g.colors.primary,...(g.colors.accents??[]),...(g.colors.primaries??[])].includes(filter.color)));
+    const rawGarments=await allUiEntities(ctx,"garments");
+    const matched=rawGarments.flatMap(e=>{
+      const g=projectGarment(e,ctx.scopes,{includeFullObservations:false});
+      if(q){
+        const obsText=parseObservations(e.payload.observations).map(o=>o.note).join(" ");
+        const hay=[g.name,g.material,g.notes,g.category,g.subcategory,g.productColorName,g.productColorCode,obsText].join(" ").toLowerCase();
+        if(!hay.includes(q))return [];
+      }
+      if(filter.needsReview!==undefined && (g.needsReview===true)!==filter.needsReview)return [];
+      if(filter.category && g.category!==filter.category)return [];
+      if(filter.subcategory && g.subcategory!==filter.subcategory)return [];
+      if(filter.colorFamily && ![g.colors.primary,...(g.colors.accents??[]),...(g.colors.primaries??[])].some(c=>typeof c==="string" && getColorHueFamily(c)===filter.colorFamily))return [];
+      if(filter.status && g.status!==filter.status)return [];
+      if(filter.locationId && g.locationId!==filter.locationId)return [];
+      if(filter.season && !(g.seasons.includes(filter.season)||g.seasons.includes("all")))return [];
+      if(filter.color && ![g.colors.primary,...(g.colors.accents??[]),...(g.colors.primaries??[])].includes(filter.color))return [];
+      return [g];
+    });
+    const all=rawGarments.map(e=>projectGarment(e,ctx.scopes,{includeFullObservations:false}));
     const offset=Number(input.cursor??0);
-    return {items:filtered.slice(offset,offset+input.limit),nextCursor:offset+input.limit<filtered.length ? String(offset+input.limit):null,total:filtered.length,
+    return {items:matched.slice(offset,offset+input.limit),nextCursor:offset+input.limit<matched.length ? String(offset+input.limit):null,total:matched.length,
       stats:{total:all.length,laundry:all.filter(g=>g.status==="laundry").length,repair:all.filter(g=>g.status==="repair").length,archived:all.filter(g=>g.status==="archived").length},syncVersion:await sync()};
   }
   if(action==="listLocations"){

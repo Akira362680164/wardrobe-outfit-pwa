@@ -37,6 +37,126 @@ export interface ImageProvenance {
   checkedOn?: string;
 }
 
+export type LayoutLayerRole = 'shell' | 'outer' | 'mid' | 'base';
+export type LayoutBodyZone =
+  | 'head'
+  | 'upper'
+  | 'one_piece'
+  | 'lower'
+  | 'feet'
+  | 'bag'
+  | 'ear'
+  | 'neck'
+  | 'wrist'
+  | 'waist'
+  | 'chest'
+  | 'other';
+
+export interface OutfitLayoutMember {
+  garmentId: string;
+  layerRole?: LayoutLayerRole;
+  layerOrder?: number;
+  bodyZone?: LayoutBodyZone;
+}
+
+export interface ImageForegroundBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fillRatio?: number;
+}
+
+export type SuitabilityLevel = 'preferred' | 'possible' | 'avoid';
+export type FeatureSupport = 'confirmed' | 'partial' | 'none';
+export type ProfileSource = 'owner' | 'verified_source' | 'ai_inferred';
+export type StyleAxisLevel = 0 | 1 | 2 | 3;
+
+export interface GarmentStyleAffinity {
+  minimal?: StyleAxisLevel;
+  classic?: StyleAxisLevel;
+  casual?: StyleAxisLevel;
+  tailored?: StyleAxisLevel;
+  elegant?: StyleAxisLevel;
+  sweet_romantic?: StyleAxisLevel;
+  street?: StyleAxisLevel;
+  vintage?: StyleAxisLevel;
+  sporty?: StyleAxisLevel;
+  outdoor_tech?: StyleAxisLevel;
+}
+
+export interface GarmentWearProfile {
+  layerSuitability?: {
+    base?: SuitabilityLevel;
+    mid?: SuitabilityLevel;
+    outer?: SuitabilityLevel;
+    shell?: SuitabilityLevel;
+  };
+  sceneSuitability?: {
+    commute?: SuitabilityLevel;
+    business?: SuitabilityLevel;
+    formal?: SuitabilityLevel;
+    casual?: SuitabilityLevel;
+    date_dinner?: SuitabilityLevel;
+    hiking_outdoor?: SuitabilityLevel;
+    sport?: SuitabilityLevel;
+    travel?: SuitabilityLevel;
+  };
+  functionalFeatures?: {
+    windproof?: FeatureSupport;
+    waterproof?: FeatureSupport;
+    breathable?: FeatureSupport;
+    stretch?: FeatureSupport;
+  };
+  styleAffinity?: GarmentStyleAffinity;
+  source?: ProfileSource;
+  updatedAt?: string;
+}
+
+export type ObservationSource = 'owner' | 'actual_wear' | 'verified_source' | 'ai_inferred';
+export type ObservationTopic = 'comfort' | 'fit' | 'condition' | 'styling' | 'layering' | 'care' | 'other';
+export type ObservationSentiment = 'positive' | 'neutral' | 'negative';
+
+export interface GarmentObservation {
+  id: string;
+  recordedAt: string;
+  observedAt?: string;
+  source: ObservationSource;
+  topic?: ObservationTopic;
+  sentiment?: ObservationSentiment;
+  context?: {
+    date?: string;
+    scene?: string;
+    planId?: string;
+    outfitId?: string;
+    layerRole?: LayoutLayerRole;
+  };
+  note: string;
+  resolvedAt?: string;
+  resolvedNote?: string;
+}
+
+export interface GarmentObservationHighlight {
+  id: string;
+  recordedAt: string;
+  observedAt?: string;
+  source: ObservationSource;
+  topic?: ObservationTopic;
+  sentiment?: ObservationSentiment;
+  scene?: string;
+  note: string;
+}
+
+export interface WardrobePreferenceProfile {
+  workdayDefaultScene?: string;
+  restDayDefaultScene?: string;
+  thermalBias?: 'cold_sensitive' | 'normal' | 'heat_sensitive';
+  styleNotes?: string;
+  fitAndComfortNotes?: string;
+  avoidNotes?: string;
+  preferredScenes?: string[];
+}
+
 export interface ImageRef {
   assetId: string;
   thumbUrl: string;
@@ -44,6 +164,7 @@ export interface ImageRef {
   expiresAt: string;
   isPrimary: boolean;
   provenance?: ImageProvenance;
+  foregroundBox?: ImageForegroundBox;
 }
 
 export interface ClosetLocation {
@@ -92,6 +213,10 @@ export interface Garment {
   material?: string;
   fitNotes?: string;
   measurements?: GarmentMeasurements;
+  wearProfile?: GarmentWearProfile;
+  observationCount?: number;
+  observationHighlights?: GarmentObservationHighlight[];
+  observations?: GarmentObservation[];
   notes?: string;
   price?: number;
   productUrl?: string;
@@ -156,6 +281,7 @@ export interface WishlistAssessment {
     title: string;
     itemIds: string[];
     reason: string;
+    layoutMembers?: OutfitLayoutMember[];
   }>;
   generatedAt: string;
 }
@@ -214,6 +340,7 @@ export interface SavedOutfit {
   coverImage: ImageRef | null;
   images?: ImageRef[];
   itemIds: string[];
+  layoutMembers?: OutfitLayoutMember[];
   createdAt: string;
   updatedAt: string;
 }
@@ -228,6 +355,7 @@ export interface PlanEntry {
   scene?: string;
   outfitId?: string;
   itemIds: string[];
+  layoutMembers?: OutfitLayoutMember[];
   notes?: string;
   updatedAt: string;
 }
@@ -485,6 +613,8 @@ export interface DataSource {
     scene?: string;
     itemIds: string[];
     outfitId?: string;
+    layoutMembers?: OutfitLayoutMember[];
+    notes?: string;
     clientMutationId: string;
   }) => Promise<{ plan: PlanEntry; syncVersion: number }>;
   markWorn: (args: {

@@ -286,6 +286,7 @@ export function TodayView({
   const isWorn = Boolean(today.worn || today.primary?.status === 'worn');
   const hasDirtyDraft = Boolean(draft && isDraftDirty(draft));
   const currentItemIds = draft ? draft.itemIds : activePlan?.itemIds ?? [];
+  const currentLayoutMembers = draft ? draft.layoutMembers : activePlan?.layoutMembers;
   const mainCollageItems = currentItemIds.map((id) => ({
     id,
     garment: garmentMap.get(id),
@@ -324,7 +325,7 @@ export function TodayView({
   const handleReplace = (slotIndex: number, garmentId: string) => {
     if (!activePlan || isWorn || pendingKey !== null) return;
     const base = draft ?? createTodayDraft(today.date, activePlan);
-    const next = replaceDraftItem(base, slotIndex, garmentId);
+    const next = replaceDraftItem(base, slotIndex, garmentId, garmentMap);
     if (next === base) return;
     suppressStaleForDraftRef.current = null;
     setAdoptError(null);
@@ -371,7 +372,7 @@ export function TodayView({
         readbackUncertain = true;
         throw new ActionError('server', ADOPT_READBACK_FAILURE_MESSAGE);
       }
-      if (!isAdoptedPlanConfirmed(confirmedToday, res.plan, draftSnapshot.itemIds)) {
+      if (!isAdoptedPlanConfirmed(confirmedToday, res.plan, draftSnapshot.itemIds, draftSnapshot.layoutMembers)) {
         readbackUncertain = true;
         throw new ActionError('server', ADOPT_READBACK_FAILURE_MESSAGE);
       }
@@ -467,6 +468,7 @@ export function TodayView({
                   ) : (
                     <OutfitCollage
                       items={mainCollageItems}
+                      layoutMembers={currentLayoutMembers}
                       variant="main"
                       interactive
                       ariaLabel="今日主推荐单品拼贴，点击单品可查看详情或更换"
@@ -615,6 +617,7 @@ export function TodayView({
                       >
                         <OutfitCollage
                           items={items}
+                          layoutMembers={b.layoutMembers}
                           variant="compact"
                           interactive={false}
                           onRefreshSignature={garmentsRefresh}

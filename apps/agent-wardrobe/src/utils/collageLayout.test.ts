@@ -348,3 +348,129 @@ describe('pickPrimaryImage', () => {
     expect(pickPrimaryImage(undefined)).toBeNull();
   });
 });
+
+describe('Phase 0 semantic layering, Fig A/B/C regressions, Japanese styles & foregroundBox', () => {
+  const inHatSlot = (p: CollagePlacement) => p.x >= 70 && p.y <= 15 && p.w <= 26;
+
+  it('fixes Fig A (down + fleece + tee + pants + boots + backpack) with no upper item in hat slot and backpack outer-left', () => {
+    const items = [
+      { id: 'down', category: 'tops', subcategory: 'down_jacket', name: '羽绒外套' },
+      { id: 'fleece', category: 'tops', subcategory: 'fleece_jacket', name: '抓绒中层' },
+      { id: 'pants', category: 'pants', subcategory: 'casual_pants', name: '长裤' },
+      { id: 'boots', category: 'shoes', subcategory: 'hiking_boots', name: '徒步鞋' },
+      { id: 'pack', category: 'bags', subcategory: 'hiking_backpack', name: '登山包' },
+      { id: 'tee', category: 'tops', subcategory: 't_shirt', name: '白T恤' },
+    ];
+    const [down, fleece, pants, boots, pack, tee] = buildCollageLayout(items);
+    expect(down.x).toBeLessThan(fleece.x);
+    expect(fleece.x).toBeLessThan(tee.x);
+    [down, fleece, tee].forEach((u) => {
+      expect(inHatSlot(u)).toBe(false);
+      assertRotatedInside(u);
+    });
+    expect(pack.x).toBeLessThanOrEqual(8);
+    expect(pack.y).toBeGreaterThanOrEqual(52);
+    expect(overlapArea(pack, tee)).toBe(0);
+    [pants, boots, pack].forEach(assertRotatedInside);
+  });
+
+  it('fixes Fig C main (hardshell + down + tee + pants + boots + backpack) regardless of input order', () => {
+    const items = [
+      { id: 'down', category: 'tops', subcategory: 'down_jacket', name: '羽绒服' },
+      { id: 'tee', category: 'tops', subcategory: 't_shirt', name: '白T恤' },
+      { id: 'pants', category: 'pants', subcategory: 'casual_pants', name: '长裤' },
+      { id: 'boots', category: 'shoes', subcategory: 'hiking_boots', name: '徒步鞋' },
+      { id: 'pack', category: 'bags', subcategory: 'hiking_backpack', name: '登山包' },
+      { id: 'shell', category: 'tops', subcategory: 'hardshell', name: '硬壳冲锋衣' },
+    ];
+    const [down, tee, , , pack, shell] = buildCollageLayout(items);
+    expect(shell.x).toBeLessThan(down.x);
+    expect(down.x).toBeLessThan(tee.x);
+    expect(inHatSlot(shell)).toBe(false);
+    expect(inHatSlot(down)).toBe(false);
+    expect(inHatSlot(tee)).toBe(false);
+    expect(pack.x).toBeLessThanOrEqual(8);
+    expect(pack.y).toBeGreaterThanOrEqual(52);
+    buildCollageLayout(items).forEach(assertRotatedInside);
+  });
+
+  it('fixes Fig C 4-piece backups (tee + fleece, inner fleece + outer fleece) independent of itemIds order, and honors explicit layoutMembers', () => {
+    const pair1 = [
+      { id: 'tee', category: 'tops', subcategory: 't_shirt', name: '白T恤' },
+      { id: 'fleece', category: 'tops', subcategory: 'fleece_jacket', name: '防风抓绒' },
+      { id: 'pants', category: 'pants', subcategory: 'jeans', name: '长裤' },
+      { id: 'shoes', category: 'shoes', subcategory: 'sneakers', name: '休闲鞋' },
+    ];
+    const [tee1, fleece1] = buildCollageLayout(pair1);
+    expect(fleece1.x).toBeLessThan(tee1.x);
+    const [fleece1b, tee1b] = buildCollageLayout([pair1[1], pair1[0], pair1[2], pair1[3]]);
+    expect(fleece1b.x).toBe(fleece1.x);
+    expect(tee1b.x).toBe(tee1.x);
+
+    const pair2 = [
+      { id: 'inner', category: 'tops', subcategory: 'fleece_jacket', name: 'R1内搭抓绒' },
+      { id: 'outer', category: 'tops', subcategory: 'fleece_jacket', name: '深绿抓绒外套' },
+      { id: 'pants', category: 'pants', subcategory: 'casual_pants', name: '长裤' },
+      { id: 'shoes', category: 'shoes', subcategory: 'hiking_boots', name: '徒步鞋' },
+    ];
+    const [inner2, outer2] = buildCollageLayout(pair2);
+    expect(outer2.x).toBeLessThan(inner2.x);
+
+    // Explicit layoutMembers override flips order cleanly
+    const flipped = buildCollageLayout([
+      { ...pair2[0], layerRole: 'outer' as const, layerOrder: 0 },
+      { ...pair2[1], layerRole: 'mid' as const, layerOrder: 1 },
+      pair2[2],
+      pair2[3],
+    ]);
+    expect(flipped[0].x).toBeLessThan(flipped[1].x);
+  });
+
+  it('lays out Japanese dress+cardigan+coat+long_boots+accessories and short skirt+socks outfits cleanly', () => {
+    const dressCombo = [
+      { id: 'coat', category: 'tops', subcategory: 'overcoat', name: '羊毛大衣' },
+      { id: 'cardigan', category: 'tops', subcategory: 'cardigan', name: '针织开衫' },
+      { id: 'dress', category: 'one_piece', subcategory: 'dress', name: '及踝连衣裙' },
+      { id: 'boots', category: 'shoes', subcategory: 'long_boots', name: '长筒靴' },
+      { id: 'bag', category: 'bags', subcategory: 'crossbody_bag', name: '小斜挎包' },
+      { id: 'ear', category: 'jewelry', subcategory: 'earrings', name: '珍珠耳饰' },
+      { id: 'neck', category: 'jewelry', subcategory: 'necklace', name: '锁骨项链' },
+    ];
+    const dc = buildCollageLayout(dressCombo);
+    expect(dc[0].x).toBeLessThan(dc[1].x);
+    expect(dc[1].x).toBeLessThan(dc[2].x);
+    expect(dc[2].h).toBeGreaterThanOrEqual(80);
+    dc.forEach(assertRotatedInside);
+
+    const skirtCombo = [
+      { id: 'jacket', category: 'tops', subcategory: 'jacket', name: '短外套' },
+      { id: 'knit', category: 'tops', subcategory: 'knit_turtleneck', name: '高领针织' },
+      { id: 'skirt', category: 'skirts', subcategory: 'pleated_skirt', name: '百褶短裙' },
+      { id: 'shoes', category: 'shoes', subcategory: 'mary_janes', name: '玛丽珍鞋' },
+      { id: 'socks', category: 'accessories', subcategory: 'socks', name: '白色短袜' },
+      { id: 'bag', category: 'bags', subcategory: 'crossbody_bag', name: '斜挎包' },
+    ];
+    const sc = buildCollageLayout(skirtCombo);
+    expect(sc[0].x).toBeLessThan(sc[1].x);
+    expect(sc[2].h).toBeLessThan(60);
+    sc.forEach(assertRotatedInside);
+  });
+
+  it('compensates padded foregroundBox conservatively and sorts z-index by estimated visible area', () => {
+    const base = buildCollageLayout([
+      { category: 'tops', subcategory: 'overcoat' },
+      { category: 'tops', subcategory: 't_shirt' },
+      { category: 'pants', subcategory: 'jeans' },
+      { category: 'shoes', subcategory: 'loafers' },
+    ]);
+    const padded = buildCollageLayout([
+      { category: 'tops', subcategory: 'overcoat', foregroundBox: { x: 0.2, y: 0.15, w: 0.6, h: 0.7, fillRatio: 0.3 } },
+      { category: 'tops', subcategory: 't_shirt' },
+      { category: 'pants', subcategory: 'jeans' },
+      { category: 'shoes', subcategory: 'loafers' },
+    ]);
+    expect(padded[0].w).toBeGreaterThan(base[0].w);
+    expect(padded[0].w / base[0].w).toBeLessThanOrEqual(1.26);
+    padded.forEach(assertRotatedInside);
+  });
+});

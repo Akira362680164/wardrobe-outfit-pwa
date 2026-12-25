@@ -319,13 +319,13 @@ describe("agent UI HTTP contract on real PostgreSQL", () => {
   it("discovers scope-filtered native schemas and streams integrity-checked image chunks", async () => {
     const catalog=async(token:string)=> (await app.inject({method:"POST",url:"/wardrobe/mcp",headers:{authorization:token},payload:{jsonrpc:"2.0",id:1,method:"tools/list"}})).json().result.tools;
     const full=await catalog(bearer),readonly=await catalog(readOnlyBearer);
-    expect(full).toHaveLength(42);expect(readonly).toHaveLength(17);
-    const textOnly=await catalog(writeNoImageBearer);expect(textOnly).toHaveLength(37);
+    expect(full).toHaveLength(46);expect(readonly).toHaveLength(18);
+    const textOnly=await catalog(writeNoImageBearer);expect(textOnly).toHaveLength(41);
     expect(textOnly.some((x:any)=>x.name==="updateGarment")).toBe(true);
     expect(textOnly.some((x:any)=>["createOutfit","updateOutfit","createWishlistItem","deletePackingList","listWeatherOverrides"].includes(x.name))).toBe(true);
     expect(textOnly.some((x:any)=>["getWardrobeImage","setPrimaryImage","deleteGarmentImage","appendGarmentImage","updateImageProvenance"].includes(x.name))).toBe(false);
 
-    expect(new Set(full.map((x:any)=>x.name)).size).toBe(42);
+    expect(new Set(full.map((x:any)=>x.name)).size).toBe(46);
     expect(full.find((x:any)=>x.name==="setWeatherLocation").annotations.readOnlyHint).toBe(false);
     expect(readonly.find((x:any)=>x.name==="searchWeatherLocations").annotations.readOnlyHint).toBe(true);
     expect(readonly.some((x:any)=>x.name==="setWeatherLocation")).toBe(false);

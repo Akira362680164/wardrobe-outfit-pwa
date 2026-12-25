@@ -50,4 +50,17 @@ describe('实际穿搭生图复制指令', () => {
     expect(buildPlanOutfitImagePrompt({ id: 'actual', date: '2026-12-25', title: 'x', role: 'primary', itemIds: [] }, members)).toBeNull();
     expect(buildWishlistOutfitImagePrompt({ id: '', name: 'x' }, { title: 'x', itemIds: memberIds, reason: '' }, members)).toBeNull();
   });
+
+  it('includes explicit layerRole and layerOrder in member refs when layoutMembers exist', () => {
+    const lm = [
+      { garmentId: 'g-real-a', layerRole: 'shell' as const, layerOrder: 0 },
+      { garmentId: 'g-real-b', layerRole: 'mid' as const, layerOrder: 1 },
+    ];
+    const prompt = buildPlanOutfitImagePrompt(
+      { id: 'plan-layered', date: '2026-12-26', role: 'primary', title: '三层户外', itemIds: memberIds, layoutMembers: lm },
+      members,
+    )!;
+    expect(prompt).toContain('"layerRole":"shell","layerOrder":0');
+    expect(prompt).toContain('"layerRole":"mid","layerOrder":1');
+  });
 });

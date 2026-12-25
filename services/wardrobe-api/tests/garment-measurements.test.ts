@@ -44,7 +44,7 @@ describe("optional verified finished-garment measurements",()=>{
  });
  it("keeps existing native names and old args while exposing optional measurement schema to create/update",()=>{
   const full=personalAgentMcpTools(["wardrobe:read","wardrobe:write","images:read"]);
-  expect(full).toHaveLength(42);
+  expect(full).toHaveLength(46);
   const create=full.find(t=>t.name==="create_garment")!.inputSchema as any;
   const update=full.find(t=>t.name==="updateGarment")!.inputSchema as any;
   expect(create.properties.payload.properties.measurements.anyOf).toHaveLength(2);

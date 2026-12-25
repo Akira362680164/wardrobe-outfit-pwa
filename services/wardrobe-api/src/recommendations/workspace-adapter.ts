@@ -28,7 +28,7 @@ export class RecommendationWorkspaceAdapter {
   async listEnabledUsers(): Promise<Array<{ userId: string; timezone: string }>> {
     const result = await this.pool.query<{ id: string; payload: Record<string, unknown> | null }>(`
       select u.id, p.payload from users u
-      left join lateral (select payload from profiles where user_id = u.id and deleted_at is null order by updated_at desc limit 1) p on true
+      left join lateral (select payload from profiles where user_id = u.id and profile_type = 'tryOn' and deleted_at is null order by updated_at desc limit 1) p on true
       where u.disabled_at is null order by u.id
     `);
     return result.rows.map((row) => ({ userId: row.id, timezone: validTimezone(text(row.payload?.timezone)) ?? "Asia/Shanghai" }));
@@ -42,7 +42,7 @@ export class RecommendationWorkspaceAdapter {
       this.pool.query<WorkspaceRow & { garment_id: string | null; outfit_id: string | null; worn_at: Date }>("select id, user_id, payload, deleted_at, garment_id, outfit_id, worn_at from wear_events where user_id = $1 and deleted_at is null order by worn_at desc limit 5000", [userId]),
       this.pool.query<WorkspaceRow & { plan_date: string | null; actual_outfit_id: string | null }>("select id, user_id, payload, deleted_at, plan_date, actual_outfit_id from outfit_plans where user_id = $1 and deleted_at is null and plan_date = $2", [userId, targetDate]),
       this.pool.query<WorkspaceRow & { start_date: string | null; end_date: string | null }>("select id, user_id, payload, deleted_at, start_date, end_date from trip_plans where user_id = $1 and deleted_at is null and start_date <= $2 and end_date >= $2 order by updated_at desc,id desc limit 1", [userId, targetDate]),
-      this.pool.query<WorkspaceRow>("select id, user_id, payload, deleted_at from profiles where user_id = $1 and deleted_at is null order by updated_at desc limit 1", [userId]),
+      this.pool.query<WorkspaceRow>("select id, user_id, payload, deleted_at from profiles where user_id = $1 and profile_type = 'tryOn' and deleted_at is null order by updated_at desc limit 1", [userId]),
       this.pool.query<{ owner_entity_id: string }>(
         "select distinct owner_entity_id from asset_bindings where user_id = $1 and owner_entity_type = 'garment' and field_name = any($2::text[])",
         [userId, GARMENT_PRIMARY_IMAGE_BINDING_FIELDS],

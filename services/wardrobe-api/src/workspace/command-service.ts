@@ -12,7 +12,7 @@ import type {
   WorkspaceStateCommand,
   WorkspaceUpdateCommand,
 } from "@wardrobe/cloud-contracts";
-import { WeatherLocationRefSchema } from "@wardrobe/cloud-contracts";
+import { ImageForegroundBoxSchema, WeatherLocationRefSchema } from "@wardrobe/cloud-contracts";
 
 import { getDb } from "../db/client.js";
 import { assetBindings, assets, profiles, syncChanges, syncMutations } from "../db/schema.js";
@@ -100,6 +100,64 @@ export class WorkspaceCommandService {
       await appendChange(tx, input.userId, "profile", targetId, existing ? "update" : "create", revision, payload);
       return { entity, revision };
     });
+  }
+
+  async upsertProfileWithRevision(input: {
+    profileType: string;
+    expectedRevision: number;
+    clientMutationId: string;
+    patch: Record<string, unknown>;
+    userId: string;
+    deviceId: string;
+    requestId?: string;
+  }): Promise<WorkspaceCommandResponse> {
+    return this.runMutation(
+      {
+        resource: "profiles",
+        command: { clientMutationId: input.clientMutationId, payload: { profileType: input.profileType, ...input.patch }, assetMutations: [] },
+        userId: input.userId,
+        requestId: input.requestId,
+        operation: "update",
+        entityId: randomUUID(),
+      },
+      async (tx, entityId) => {
+        const table = profiles as AnyPgTable & Record<string, any>;
+        await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${`workspace-profile:${input.userId}:${input.profileType}`}))`);
+        const [existing] = await tx.select().from(table).where(and(
+          eq(table.userId, input.userId), eq(table.profileType, input.profileType), isNull(table.deletedAt),
+        )).limit(1) as any[];
+        if (input.expectedRevision === 0 && existing) {
+          throw new WorkspaceApiError(409, "conflict", "个人偏好档案已存在，请刷新最新 revision 后重试", false, existing);
+        }
+        if (input.expectedRevision > 0) {
+          if (!existing || existing.revision !== input.expectedRevision) {
+            throw new WorkspaceApiError(409, "conflict", "个人偏好档案已在其他设备更新", false, existing);
+          }
+        }
+        const now = new Date();
+        const prev = existing ? asRecord(existing.payload) : {};
+        const nextPayload: Record<string, unknown> = { ...prev, profileType: input.profileType };
+        for (const [k, v] of Object.entries(input.patch)) {
+          if (v === null) delete nextPayload[k];
+          else if (v !== undefined) nextPayload[k] = v;
+        }
+        nextPayload.updatedAt = now.toISOString();
+        const targetId = existing?.id ?? entityId;
+        const revision = existing ? existing.revision + 1 : 1;
+        if (existing) {
+          await tx.update(table).set({ revision, originDeviceId: input.deviceId, payload: nextPayload, ...specialColumns("profiles", nextPayload), updatedAt: now })
+            .where(and(eq(table.id, targetId), eq(table.userId, input.userId), eq(table.revision, existing.revision), isNull(table.deletedAt)));
+        } else {
+          await tx.insert(table).values({
+            id: targetId, userId: input.userId, revision, originDeviceId: input.deviceId,
+            payload: nextPayload, ...specialColumns("profiles", nextPayload), createdAt: now, updatedAt: now,
+          });
+        }
+        const entity = toEntity({ id: targetId, revision, payload: nextPayload, createdAt: existing?.createdAt ?? now, updatedAt: now });
+        await appendChange(tx, input.userId, "profile", targetId, existing ? "update" : "create", revision, nextPayload);
+        return { entity, revision };
+      },
+    );
   }
 
   async batchCreate(input: { resource: WorkspaceResource; commands: WorkspaceCreateCommand[]; userId: string; deviceId: string; requestId?: string }): Promise<WorkspaceCommandResponse> {
@@ -191,6 +249,12 @@ export class WorkspaceCommandService {
       if(input.resource==="garments"&&!Object.hasOwn(rawPayload,"reviewIssues")){
         if(Object.hasOwn(previous,"reviewIssues"))rawPayload={...rawPayload,reviewIssues:previous.reviewIssues,needsReview:previous.needsReview};
         else if(previous.needsReview===true)rawPayload={...rawPayload,needsReview:true};
+      }
+      if(input.resource==="garments"&&!Object.hasOwn(rawPayload,"wearProfile")&&Object.hasOwn(previous,"wearProfile")){
+        rawPayload={...rawPayload,wearProfile:previous.wearProfile};
+      }
+      if(input.resource==="garments"&&!Object.hasOwn(rawPayload,"observations")&&Object.hasOwn(previous,"observations")){
+        rawPayload={...rawPayload,observations:previous.observations};
       }
       const payload = await canonicalWorkspacePayload(tx, input.resource, input.userId, rawPayload);
       await tx.update(table).set({ revision, originDeviceId: input.deviceId, payload, ...specialColumns(input.resource, payload), updatedAt: now })
@@ -484,7 +548,12 @@ async function markGarmentPlanWornTransaction(tx: Tx, input: { entityId: string;
     await appendChange(tx, input.userId, "garment", garment.id, "update", garment.revision + 1, next);
     await createWearEvent(tx, { userId: input.userId, deviceId: input.deviceId, now, payload: { garmentId: garment.id, sourcePlanId: input.entityId, wornAt: input.command.wornAt } });
   }
-  const nextPayload = { ...payload, status: "worn", wornDateLinked: dateKey, wearOrigin: "planned_confirmed", plannedBeforeWorn: true, isPrimaryActual: Boolean(payload.isPrimary), actualGarmentIds: garmentIds, actualGarmentSnapshots: snapshots, updatedAt: now.toISOString() };
+  const nextPayload = {
+    ...payload, status: "worn", wornDateLinked: dateKey, wearOrigin: "planned_confirmed", plannedBeforeWorn: true,
+    isPrimaryActual: Boolean(payload.isPrimary), actualGarmentIds: garmentIds, actualGarmentSnapshots: snapshots,
+    ...(Array.isArray(payload.layoutMembers) ? { actualLayoutMembers: payload.layoutMembers } : {}),
+    updatedAt: now.toISOString(),
+  };
   const revision = row.revision + 1;
   await tx.update(planTable).set({ revision, originDeviceId: input.deviceId, payload: nextPayload, updatedAt: now }).where(eq(planTable.id, input.entityId));
   await appendChange(tx, input.userId, "outfitPlan", input.entityId, "update", revision, nextPayload);
@@ -511,7 +580,7 @@ async function cancelGarmentPlanWornTransaction(tx: Tx, input: { entityId: strin
     await tx.update(wearTable).set({ revision: event.revision + 1, deletedAt: now, updatedAt: now }).where(eq(wearTable.id, event.id));
     await appendChange(tx, input.userId, "wearEvent", event.id, "delete", event.revision + 1, {});
   }
-  const { wornDateLinked: _wornDateLinked, wearOrigin: _wearOrigin, plannedBeforeWorn: _plannedBeforeWorn, isPrimaryActual: _isPrimaryActual, actualGarmentIds: _actualGarmentIds, actualGarmentSnapshots: _actualGarmentSnapshots, ...restored } = payload;
+  const { wornDateLinked: _wornDateLinked, wearOrigin: _wearOrigin, plannedBeforeWorn: _plannedBeforeWorn, isPrimaryActual: _isPrimaryActual, actualGarmentIds: _actualGarmentIds, actualGarmentSnapshots: _actualGarmentSnapshots, actualLayoutMembers: _actualLayoutMembers, ...restored } = payload;
   const nextPayload = { ...restored, status: "planned", updatedAt: now.toISOString() };
   const revision = row.revision + 1;
   await tx.update(planTable).set({ revision, originDeviceId: input.deviceId, payload: nextPayload, updatedAt: now }).where(eq(planTable.id, input.entityId));
@@ -654,9 +723,11 @@ async function markOutfitWearTransaction(
           await appendChange(tx, input.userId, "outfitPlan", other.id, "update", other.revision + 1, demoted);
         }
       }
+      const rawLayout = Array.isArray(payload.layoutMembers) ? payload.layoutMembers : Array.isArray(outfitPayload.layoutMembers) ? outfitPayload.layoutMembers : undefined;
       const nextPayload = {
         ...payload, status: "worn", wornDateLinked: dateKey, actualOutfitId: canonicalOutfitId,
         actualGarmentIds: wornGarmentIds,
+        ...(rawLayout ? { actualLayoutMembers: rawLayout } : {}),
         wearOrigin: "planned_confirmed", plannedBeforeWorn: true, isPrimaryActual: wantsPrimaryActual, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: planned.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: canonicalOutfitId, updatedAt: now }).where(eq(planTable.id, planned.id));
@@ -666,6 +737,7 @@ async function markOutfitWearTransaction(
       const payload = {
         date: dateKey, outfitId: canonicalOutfitId, actualOutfitId: canonicalOutfitId,
         actualGarmentIds: wornGarmentIds,
+        ...(Array.isArray(outfitPayload.layoutMembers) ? { actualLayoutMembers: outfitPayload.layoutMembers } : {}),
         status: "worn", wornDateLinked: dateKey, wearOrigin: "manual_actual", plannedBeforeWorn: false,
         isPrimaryActual: !sameDay.some((row) => asRecord(row.payload).status === "worn"), createdAt: now.toISOString(), updatedAt: now.toISOString(),
       };
@@ -726,7 +798,7 @@ async function cancelOutfitWearTransaction(
       const hasOtherPrimary = sameDay.some((row) => row.id !== plan.id && asRecord(row.payload).status === "planned" && asRecord(row.payload).isPrimary);
       const nextPayload = {
         ...payload, status: "planned", isPrimary: !hasOtherPrimary, wornDateLinked: undefined,
-        actualOutfitId: undefined, actualGarmentIds: undefined, wearOrigin: undefined, plannedBeforeWorn: undefined, isPrimaryActual: undefined, updatedAt: now.toISOString(),
+        actualOutfitId: undefined, actualGarmentIds: undefined, actualLayoutMembers: undefined, wearOrigin: undefined, plannedBeforeWorn: undefined, isPrimaryActual: undefined, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: plan.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: null, updatedAt: now }).where(eq(planTable.id, plan.id));
       await appendChange(tx, input.userId, "outfitPlan", plan.id, "update", plan.revision + 1, nextPayload);
@@ -917,9 +989,47 @@ export function removeGarmentReferences(
       changed = true;
     }
   }
+  if (resource === "outfits" || resource === "outfit-plans") {
+    const isWornPlan = resource === "outfit-plans" && next.status === "worn";
+    if (!isWornPlan && Array.isArray(next.layoutMembers)) {
+      const filteredLayout = next.layoutMembers.filter((m) => !(m && typeof m === "object" && (m as Record<string, unknown>).garmentId === garmentId));
+      if (filteredLayout.length !== next.layoutMembers.length) {
+        if (filteredLayout.length) next.layoutMembers = filteredLayout;
+        else delete next.layoutMembers;
+        changed = true;
+      }
+    }
+  }
   if (resource === "wishlist" && changed) {
     next.convertedAt = null;
     next.convertedItemDeletedAt = deletedAt;
+  }
+  if (resource === "wishlist" && next.aiAssessment && typeof next.aiAssessment === "object" && !Array.isArray(next.aiAssessment)) {
+    const assessment = { ...(next.aiAssessment as Record<string, unknown>) };
+    if (Array.isArray(assessment.suggestedOutfits)) {
+      let assessChanged = false;
+      const nextSuggested = assessment.suggestedOutfits.map((entry) => {
+        if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+        const so = { ...(entry as Record<string, unknown>) };
+        if (Array.isArray(so.itemIds)) {
+          const filteredIds = so.itemIds.filter((v) => v !== garmentId && (legacyItemId === null || v !== legacyItemId));
+          if (filteredIds.length !== so.itemIds.length) { so.itemIds = filteredIds; assessChanged = true; }
+        }
+        if (Array.isArray(so.layoutMembers)) {
+          const filteredLayout = so.layoutMembers.filter((m) => !(m && typeof m === "object" && (m as Record<string, unknown>).garmentId === garmentId));
+          if (filteredLayout.length !== so.layoutMembers.length) {
+            if (filteredLayout.length) so.layoutMembers = filteredLayout;
+            else delete so.layoutMembers;
+            assessChanged = true;
+          }
+        }
+        return so;
+      });
+      if (assessChanged) {
+        next.aiAssessment = { ...assessment, suggestedOutfits: nextSuggested };
+        changed = true;
+      }
+    }
   }
   return { changed, deleteEntity: false, payload: next };
 }
@@ -1124,6 +1234,7 @@ async function readAssetRefs(tx: Tx, userId: string, entityType: string, entityI
     const original = asRecord(uploads.original);
     const thumbnail = asRecord(uploads.thumbnail);
     const primary = original.status === "uploaded" ? original : thumbnail;
+    const fgParsed = ImageForegroundBoxSchema.safeParse(thumbnail.foregroundBox);
     return [[binding.fieldName, {
       assetId: asset.id,
       variants,
@@ -1131,6 +1242,7 @@ async function readAssetRefs(tx: Tx, userId: string, entityType: string, entityI
       mimeType: String(primary.mimeType ?? asset.mimeType),
       ...(asset.width ? { width: asset.width } : {}),
       ...(asset.height ? { height: asset.height } : {}),
+      ...(fgParsed.success ? { foregroundBox: fgParsed.data } : {}),
       variantSha256: Object.fromEntries(variants.map((variant) => [variant, String(asRecord(uploads[variant]).sha256)])),
     }]];
   }));

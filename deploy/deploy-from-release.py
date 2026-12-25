@@ -400,6 +400,9 @@ def main():
             const ov=await callMcp('listWeatherOverrides',ovArgs);
             const ovHttpRes=await app.inject({method:'POST',url:'/api/agent/ui/actions',headers:{authorization:auth,'x-wardrobe-ui-mode':'dot'},payload:{action:'listWeatherOverrides',args:ovArgs}});
             const ovHttp=ovHttpRes.json();
+            const wp=await callMcp('getWardrobeProfile',{});
+            const wpHttpRes=await app.inject({method:'POST',url:'/api/agent/ui/actions',headers:{authorization:auth,'x-wardrobe-ui-mode':'dot'},payload:{action:'getWardrobeProfile',args:{}}});
+            const wpHttp=wpHttpRes.json();
             const lg=await callMcp('listGarments',{limit:1});
             const expected=Number((await pool.query('select count(*) from garments where user_id=$1 and deleted_at is null',[r.user_id])).rows[0].count);
             checks.push({
@@ -412,6 +415,8 @@ def main():
               ovOk: ov.status===200 && !ov.isError && Array.isArray(ov.data?.items),
               ovHttpOk: ovHttpRes.statusCode===200 && Array.isArray(ovHttp?.data?.items) && Array.isArray(ov.data?.items) && ovHttp.data.items.length===ov.data.items.length,
               ovCount: Array.isArray(ov.data?.items)?ov.data.items.length:-1,
+              wpOk: wp.status===200 && !wp.isError && typeof wp.data?.exists==='boolean',
+              wpHttpOk: wpHttpRes.statusCode===200 && typeof wpHttp?.data?.exists==='boolean' && wpHttp.data.exists===wp.data.exists,
               ownerRead: lg.status===200 && !lg.isError && lg.data?.total===expected,
             });
           }
@@ -423,7 +428,7 @@ def main():
         """
         owner_res = json.loads(node(owner_script))
         print(json.dumps({"ownerChecks": owner_res}), flush=True)
-        if owner_res["ownerCount"] != 2 or not all(c["connected"] and c["releaseVersion"] == tag and c["fullToolCount"] == manifest["toolCount"] and c["no1970"] and c["ovOk"] and c["ovHttpOk"] and c["ownerRead"] for c in owner_res["checks"]):
+        if owner_res["ownerCount"] != 2 or not all(c["connected"] and c["releaseVersion"] == tag and c["fullToolCount"] == manifest["toolCount"] and c["no1970"] and c["ovOk"] and c["ovHttpOk"] and c["wpOk"] and c["wpHttpOk"] and c["ownerRead"] for c in owner_res["checks"]):
             raise RuntimeError(f"owner_check_failed: {owner_res}")
 
         worker_touched = True

@@ -14,3 +14,7 @@ export * from "./workspace/measurements.js";
 export * from "./workspace/image-provenance.js";
 
 export * from "./workspace/garment-review.js";
+export * from "./workspace/layout-members.js";
+export * from "./workspace/wear-profile.js";
+export * from "./workspace/garment-observations.js";
+export * from "./workspace/wardrobe-profile.js";

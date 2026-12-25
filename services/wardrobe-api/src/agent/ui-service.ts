@@ -137,6 +137,7 @@ export async function executeUiAction(grants:PersonalAgentGrantService, grant:Pe
       try {
         current=await grants.uiRead(grant,async(db,scopes)=>{
           const ctx={userId:grant.userId,mode,scopes,query:new WorkspaceQueryService(db)} as const;
+          if(action==="updateWardrobeProfile") return readUiAction("getWardrobeProfile",{},ctx);
           if(/Garment|PrimaryImage/.test(action)) return readUiAction("getGarment",{id:args.id??args.garmentId},ctx);
           if(/Outfit/.test(action)) return readUiAction("getOutfit",{id:args.id},ctx);
           if(/Wishlist/.test(action)) return readUiAction("getWishlistItem",{id:args.id},ctx);

@@ -54,7 +54,7 @@
   },
   {
     "name": "listGarments",
-    "description": "List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion and stats. Use optional filter.needsReview for the genuine outstanding review queue.",
+    "description": "List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion, stats, optional wearProfile, observationCount, and up to 5 latest unresolved observationHighlights (filter.query also matches observation notes). Use optional filter.needsReview for the genuine outstanding review queue.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -144,7 +144,7 @@
   },
   {
     "name": "getGarment",
-    "description": "Read one garment DTO by its business UUID, including available entity-bound images, optional verified finished-garment measurements (cm), and actual reviewIssues (legacy unknown reason remains explicit).",
+    "description": "Read one garment DTO by its business UUID, including available entity-bound images (with optional foregroundBox for new transparent uploads), optional verified finished-garment measurements (cm), optional wearProfile (with sparse 10-axis styleAffinity), full observations[], and actual reviewIssues (legacy unknown reason remains explicit).",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -353,8 +353,23 @@
     }
   },
   {
+    "name": "getWardrobeProfile",
+    "description": "Read this owner's long-term wardrobe preference profile (profileType=wardrobe_preferences). Returns {exists:false,revision:0,profile:{},updatedAt:null} when unset without creating an empty row.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {},
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "updateGarment",
-    "description": "Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, and aiStyleAdvice); use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
+    "description": "Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, aiStyleAdvice, and wearProfile with sparse layer/scene suitability, functional features, and 10-axis styleAffinity); use a unique stable clientMutationId and retry exactly the same request on transport failure. Omit wearProfile to preserve; null to clear. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1066,6 +1081,383 @@
                 }
               ]
             },
+            "wearProfile": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "layerSuitability": {
+                      "type": "object",
+                      "properties": {
+                        "base": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "mid": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "outer": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "shell": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "sceneSuitability": {
+                      "type": "object",
+                      "properties": {
+                        "commute": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "business": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "formal": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "casual": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "date_dinner": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "hiking_outdoor": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "sport": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        },
+                        "travel": {
+                          "type": "string",
+                          "enum": [
+                            "preferred",
+                            "possible",
+                            "avoid"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "functionalFeatures": {
+                      "type": "object",
+                      "properties": {
+                        "windproof": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "partial",
+                            "none"
+                          ]
+                        },
+                        "waterproof": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "partial",
+                            "none"
+                          ]
+                        },
+                        "breathable": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "partial",
+                            "none"
+                          ]
+                        },
+                        "stretch": {
+                          "type": "string",
+                          "enum": [
+                            "confirmed",
+                            "partial",
+                            "none"
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "styleAffinity": {
+                      "type": "object",
+                      "properties": {
+                        "minimal": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "classic": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "casual": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "tailored": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "elegant": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "sweet_romantic": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "street": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "vintage": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "sporty": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        },
+                        "outdoor_tech": {
+                          "anyOf": [
+                            {
+                              "const": 0,
+                              "type": "number"
+                            },
+                            {
+                              "const": 1,
+                              "type": "number"
+                            },
+                            {
+                              "const": 2,
+                              "type": "number"
+                            },
+                            {
+                              "const": 3,
+                              "type": "number"
+                            }
+                          ]
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "source": {
+                      "type": "string",
+                      "enum": [
+                        "owner",
+                        "verified_source",
+                        "ai_inferred"
+                      ]
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "needsReview": {
               "type": "boolean"
             },
@@ -1664,6 +2056,54 @@
                         "type": "string",
                         "minLength": 1,
                         "maxLength": 600
+                      },
+                      "layoutMembers": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "garmentId": {
+                              "type": "string",
+                              "format": "uuid"
+                            },
+                            "layerRole": {
+                              "type": "string",
+                              "enum": [
+                                "shell",
+                                "outer",
+                                "mid",
+                                "base"
+                              ]
+                            },
+                            "layerOrder": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 9
+                            },
+                            "bodyZone": {
+                              "type": "string",
+                              "enum": [
+                                "head",
+                                "upper",
+                                "one_piece",
+                                "lower",
+                                "feet",
+                                "bag",
+                                "ear",
+                                "neck",
+                                "wrist",
+                                "waist",
+                                "chest",
+                                "other"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "garmentId"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "maxItems": 50
                       }
                     },
                     "required": [
@@ -1704,7 +2144,7 @@
   },
   {
     "name": "updateOutfit",
-    "description": "Update one outfit's name, scene, itemIds, favorite flag, or coverImage at its current revision. Changing itemIds preserves worn historical snapshots on already-worn plans. coverImage requires images:read (text-only edits do not); replacing preserves the previous cover in images[]; null removes the cover binding.",
+    "description": "Update one outfit's name, scene, itemIds, layoutMembers (null clears), favorite flag, or coverImage at its current revision. Changing itemIds or layoutMembers preserves worn historical snapshots (actualGarmentIds/actualLayoutMembers) on already-worn plans. coverImage requires images:read (text-only edits do not); replacing preserves the previous cover in images[]; null removes the cover binding.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1743,6 +2183,61 @@
               "minItems": 1,
               "maxItems": 50,
               "uniqueItems": true
+            },
+            "layoutMembers": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "garmentId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "layerRole": {
+                        "type": "string",
+                        "enum": [
+                          "shell",
+                          "outer",
+                          "mid",
+                          "base"
+                        ]
+                      },
+                      "layerOrder": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9
+                      },
+                      "bodyZone": {
+                        "type": "string",
+                        "enum": [
+                          "head",
+                          "upper",
+                          "one_piece",
+                          "lower",
+                          "feet",
+                          "bag",
+                          "ear",
+                          "neck",
+                          "wrist",
+                          "waist",
+                          "chest",
+                          "other"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "garmentId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "maxItems": 50
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "favorite": {
               "type": "boolean"
@@ -2502,7 +2997,7 @@
   },
   {
     "name": "createOutfit",
-    "description": "Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage up to 8 MiB (images:read required only when coverImage is included). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
+    "description": "Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene, optional layoutMembers (layerRole/layerOrder/bodyZone), and optional verified original JPEG/PNG/WebP coverImage up to 8 MiB (images:read required only when coverImage is included). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2531,6 +3026,54 @@
           "minItems": 1,
           "maxItems": 50,
           "uniqueItems": true
+        },
+        "layoutMembers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "garmentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "layerRole": {
+                "type": "string",
+                "enum": [
+                  "shell",
+                  "outer",
+                  "mid",
+                  "base"
+                ]
+              },
+              "layerOrder": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9
+              },
+              "bodyZone": {
+                "type": "string",
+                "enum": [
+                  "head",
+                  "upper",
+                  "one_piece",
+                  "lower",
+                  "feet",
+                  "bag",
+                  "ear",
+                  "neck",
+                  "wrist",
+                  "waist",
+                  "chest",
+                  "other"
+                ]
+              }
+            },
+            "required": [
+              "garmentId"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
         },
         "coverImage": {
           "type": "object",
@@ -3163,6 +3706,54 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 600
+                  },
+                  "layoutMembers": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "garmentId": {
+                          "type": "string",
+                          "format": "uuid"
+                        },
+                        "layerRole": {
+                          "type": "string",
+                          "enum": [
+                            "shell",
+                            "outer",
+                            "mid",
+                            "base"
+                          ]
+                        },
+                        "layerOrder": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9
+                        },
+                        "bodyZone": {
+                          "type": "string",
+                          "enum": [
+                            "head",
+                            "upper",
+                            "one_piece",
+                            "lower",
+                            "feet",
+                            "bag",
+                            "ear",
+                            "neck",
+                            "wrist",
+                            "waist",
+                            "chest",
+                            "other"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "garmentId"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "maxItems": 50
                   }
                 },
                 "required": [
@@ -3554,7 +4145,7 @@
   },
   {
     "name": "setDailyRecommendations",
-    "description": "Atomically save one primary and exactly two distinct backup outfits for a date, using verified owned garment UUIDs and optional saved outfitIds. Supply the complete set of existing planned {planId,expectedRevision} from getToday and replaceExisting=true only with authority to replace old unconfirmed plans. Reject if wear is already recorded; never touch confirmed history. One stable mutation ID.",
+    "description": "Atomically save one primary and exactly two distinct backup outfits for a date, using verified owned garment UUIDs, optional saved outfitIds, optional structured layoutMembers (layerRole/layerOrder/bodyZone for accurate multi-layer collage ordering) and optional notes for layering rationale. Supply the complete set of existing planned {planId,expectedRevision} from getToday and replaceExisting=true only with authority to replace old unconfirmed plans. Reject if wear is already recorded; never touch confirmed history. One stable mutation ID.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3587,6 +4178,58 @@
             "outfitId": {
               "type": "string",
               "format": "uuid"
+            },
+            "layoutMembers": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "garmentId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "layerRole": {
+                    "type": "string",
+                    "enum": [
+                      "shell",
+                      "outer",
+                      "mid",
+                      "base"
+                    ]
+                  },
+                  "layerOrder": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9
+                  },
+                  "bodyZone": {
+                    "type": "string",
+                    "enum": [
+                      "head",
+                      "upper",
+                      "one_piece",
+                      "lower",
+                      "feet",
+                      "bag",
+                      "ear",
+                      "neck",
+                      "wrist",
+                      "waist",
+                      "chest",
+                      "other"
+                    ]
+                  }
+                },
+                "required": [
+                  "garmentId"
+                ],
+                "additionalProperties": false
+              },
+              "maxItems": 50
+            },
+            "notes": {
+              "type": "string",
+              "maxLength": 600
             }
           },
           "required": [
@@ -3622,6 +4265,58 @@
               "outfitId": {
                 "type": "string",
                 "format": "uuid"
+              },
+              "layoutMembers": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "garmentId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "layerRole": {
+                      "type": "string",
+                      "enum": [
+                        "shell",
+                        "outer",
+                        "mid",
+                        "base"
+                      ]
+                    },
+                    "layerOrder": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9
+                    },
+                    "bodyZone": {
+                      "type": "string",
+                      "enum": [
+                        "head",
+                        "upper",
+                        "one_piece",
+                        "lower",
+                        "feet",
+                        "bag",
+                        "ear",
+                        "neck",
+                        "wrist",
+                        "waist",
+                        "chest",
+                        "other"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "garmentId"
+                  ],
+                  "additionalProperties": false
+                },
+                "maxItems": 50
+              },
+              "notes": {
+                "type": "string",
+                "maxLength": 600
               }
             },
             "required": [
@@ -3684,7 +4379,7 @@
   },
   {
     "name": "adoptRecommendation",
-    "description": "Adopt a recommendation as the primary plan for date; itemIds must be unique, existing garment UUIDs.",
+    "description": "Adopt a recommendation as the primary plan for date; itemIds must be unique, existing garment UUIDs. Accepts optional layoutMembers and notes.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -3718,6 +4413,58 @@
         "outfitId": {
           "type": "string",
           "format": "uuid"
+        },
+        "layoutMembers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "garmentId": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "layerRole": {
+                "type": "string",
+                "enum": [
+                  "shell",
+                  "outer",
+                  "mid",
+                  "base"
+                ]
+              },
+              "layerOrder": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9
+              },
+              "bodyZone": {
+                "type": "string",
+                "enum": [
+                  "head",
+                  "upper",
+                  "one_piece",
+                  "lower",
+                  "feet",
+                  "bag",
+                  "ear",
+                  "neck",
+                  "wrist",
+                  "waist",
+                  "chest",
+                  "other"
+                ]
+              }
+            },
+            "required": [
+              "garmentId"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 50
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 600
         },
         "clientMutationId": {
           "type": "string",
@@ -3987,6 +4734,343 @@
         "expectedRevision",
         "clientMutationId",
         "status"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "updateWardrobeProfile",
+    "description": "Create (expectedRevision=0) or patch (expectedRevision=current revision) this owner's wardrobe preference profile with strict optimistic locking. Use null to clear a single field, omit to preserve.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "expectedRevision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "patch": {
+          "type": "object",
+          "properties": {
+            "workdayDefaultScene": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "restDayDefaultScene": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "thermalBias": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "cold_sensitive",
+                    "normal",
+                    "heat_sensitive"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "styleNotes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fitAndComfortNotes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "avoidNotes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "preferredScenes": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 40
+                  },
+                  "maxItems": 12
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "expectedRevision",
+        "clientMutationId",
+        "patch"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "recordGarmentObservation",
+    "description": "Append an open-ended wear/fit/condition/layering/styling observation (max 80 per garment) with expectedRevision and unique clientMutationId. Never embed data: URIs or signed URLs; keep owner wording faithful without collapsing into an average score.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "garmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "observation": {
+          "type": "object",
+          "properties": {
+            "observedAt": {
+              "type": "string",
+              "format": "date"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "owner",
+                "actual_wear",
+                "verified_source",
+                "ai_inferred"
+              ]
+            },
+            "topic": {
+              "type": "string",
+              "enum": [
+                "comfort",
+                "fit",
+                "condition",
+                "styling",
+                "layering",
+                "care",
+                "other"
+              ]
+            },
+            "sentiment": {
+              "type": "string",
+              "enum": [
+                "positive",
+                "neutral",
+                "negative"
+              ]
+            },
+            "context": {
+              "type": "object",
+              "properties": {
+                "date": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "scene": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 60
+                },
+                "planId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "outfitId": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "layerRole": {
+                  "type": "string",
+                  "enum": [
+                    "shell",
+                    "outer",
+                    "mid",
+                    "base"
+                  ]
+                }
+              },
+              "additionalProperties": false
+            },
+            "note": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500
+            }
+          },
+          "required": [
+            "source",
+            "note"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "garmentId",
+        "expectedRevision",
+        "clientMutationId",
+        "observation"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "updateGarmentObservation",
+    "description": "Mark resolved/unresolved, attach resolvedNote, edit note/topic/sentiment, or remove a specific observation on a garment at expectedRevision. Guardrail: preserve source=owner records unless the owner explicitly asks to edit or remove them.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "garmentId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "observationId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "resolved": {
+          "type": "boolean"
+        },
+        "resolvedNote": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 200
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "remove": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "topic": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "comfort",
+                "fit",
+                "condition",
+                "styling",
+                "layering",
+                "care",
+                "other"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "sentiment": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "positive",
+                "neutral",
+                "negative"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "garmentId",
+        "observationId",
+        "expectedRevision",
+        "clientMutationId"
       ],
       "additionalProperties": false
     },

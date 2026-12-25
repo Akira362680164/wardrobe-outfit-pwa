@@ -1,12 +1,13 @@
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { AnyPgTable } from "drizzle-orm/pg-core";
-import type {
-  WorkspaceDetailResponse,
-  WorkspaceEntity,
-  WorkspaceListResponse,
-  WorkspaceOverviewResponse,
-  WorkspaceWearSummaryResponse,
+import {
+  ImageForegroundBoxSchema,
+  type WorkspaceDetailResponse,
+  type WorkspaceEntity,
+  type WorkspaceListResponse,
+  type WorkspaceOverviewResponse,
+  type WorkspaceWearSummaryResponse,
 } from "@wardrobe/cloud-contracts";
 
 import { getDb } from "../db/client.js";
@@ -130,11 +131,13 @@ export class WorkspaceQueryService {
       const variants = (["original", "thumbnail"] as const).filter((variant) => asRecord(uploads[variant]).status === "uploaded");
       if (!variants.length) continue;
       const primary = original.status === "uploaded" ? original : thumbnail;
+      const fgParsed = ImageForegroundBoxSchema.safeParse(thumbnail.foregroundBox);
       const ownerRefs = refs.get(binding.ownerEntityId) ?? {};
       ownerRefs[binding.fieldName] = {
         assetId: asset.id, variants,
         sha256: String(primary.sha256 ?? asset.sha256), mimeType: String(primary.mimeType ?? asset.mimeType),
         ...(asset.width ? { width: asset.width } : {}), ...(asset.height ? { height: asset.height } : {}),
+        ...(fgParsed.success ? { foregroundBox: fgParsed.data } : {}),
         variantSha256: Object.fromEntries(variants.map((variant) => [variant, String(asRecord(uploads[variant]).sha256)])),
       };
       refs.set(binding.ownerEntityId, ownerRefs);

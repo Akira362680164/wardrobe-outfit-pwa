@@ -142,7 +142,7 @@ describe("real token-only HTTP and MCP owner-scoped weather",()=>{
   const bad=await app.inject({method:"POST",url:"/api/agent/ui/actions",payload:{action:"getToday",args:dateArgs}});
   expect(bad.statusCode).toBe(401);
   const readCatalog=(await app.inject({method:"POST",url:"/wardrobe/mcp",headers:header(readOnly),payload:{jsonrpc:"2.0",id:1,method:"tools/list"}})).json().result.tools;
-  expect(readCatalog).toHaveLength(17);expect(readCatalog.some((t:any)=>t.name==="setWeatherLocation")).toBe(false);
+  expect(readCatalog).toHaveLength(18);expect(readCatalog.some((t:any)=>t.name==="setWeatherLocation")).toBe(false);
  });
  it("resolves three distinct cities per date in the real PostgreSQL token-only path with shared hourly cache and no future now requests",async()=>{
   const owner=await owners.approve({ownerKey:makeKey(),scopes:[...scopes]});

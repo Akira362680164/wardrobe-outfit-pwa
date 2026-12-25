@@ -248,7 +248,7 @@ test('all four explicitly registered image writes can carry a larger private JSO
 test('forwards weather location actions, expanded CALL_ID format, and safe numeric Retry-After on 429', async () => {
   const validId = 'req.dot:1_' + 'x'.repeat(150);
   assert.equal(validId.length, 160);
-  for (const action of ['searchWeatherLocations', 'listWeatherOverrides', 'setWeatherLocation', 'deletePackingList', 'updateImageProvenance']) {
+  for (const action of ['searchWeatherLocations', 'listWeatherOverrides', 'setWeatherLocation', 'deletePackingList', 'updateImageProvenance', 'getWardrobeProfile', 'updateWardrobeProfile', 'recordGarmentObservation', 'updateGarmentObservation']) {
     const { handler, calls } = fixture();
     const res = await handler(request(action, {}, {
       body: JSON.stringify({ action, args: {}, actionCallId: validId }),

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { ImageOff } from './Icons';
-import type { Garment } from '../contract';
+import type { Garment, OutfitLayoutMember } from '../contract';
 import { buildSavedOutfitStrips } from '../utils/savedOutfitFlatLay';
 import { OutfitCollage } from './OutfitCollage';
 
@@ -9,11 +9,13 @@ import { OutfitCollage } from './OutfitCollage';
  * and individual member controls remain available in its detail sheet. */
 export function SavedOutfitFlatLay({
   itemIds,
+  layoutMembers,
   garmentMap,
   resolving = false,
   onRefreshSignature,
 }: {
   itemIds: string[];
+  layoutMembers?: readonly OutfitLayoutMember[];
   garmentMap: ReadonlyMap<string, Garment>;
   resolving?: boolean;
   onRefreshSignature?: () => unknown;
@@ -33,7 +35,7 @@ export function SavedOutfitFlatLay({
   return (
     <div className="saved-flatlay" aria-busy={resolving} aria-label={`套装的 ${itemIds.length} 件关联单品`}>
       {strips.map((items, index) => (
-        <OutfitCollage key={index} items={items} variant="main" interactive={false} onRefreshSignature={onRefreshSignature} />
+        <OutfitCollage key={index} items={items} layoutMembers={layoutMembers} variant="main" interactive={false} onRefreshSignature={onRefreshSignature} />
       ))}
     </div>
   );

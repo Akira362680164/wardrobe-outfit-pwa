@@ -91,7 +91,7 @@ describe("personal Muse grants", () => {
     const list = await h.app.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer a" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
     const tools=list.json().result.tools;
     expect(tools.slice(0,3).map((x:any)=>x.name)).toEqual(["list_garments","get_garment","create_garment"]);
-    expect(tools).toHaveLength(42); // 3 legacy + 38 UI/weather + getWardrobeImage
+    expect(tools).toHaveLength(46); // 3 legacy + 42 UI/weather/profile/observation + getWardrobeImage
     expect(tools.find((x:any)=>x.name==="getSyncVersion").annotations.readOnlyHint).toBe(true);
     expect(tools.find((x:any)=>x.name==="deleteGarment").annotations).toMatchObject({readOnlyHint:false,destructiveHint:true,idempotentHint:true});
     const garmentRead = await h.app.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer a" }, payload: { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "get_garment", arguments: { id: garment } } } });
@@ -116,7 +116,7 @@ describe("personal Muse grants", () => {
     const readonlyTools = await readonlyApp.inject({ method: "POST", url: "/wardrobe/mcp", headers: { authorization: "Bearer read-only" }, payload: { jsonrpc: "2.0", id: 1, method: "tools/list" } });
     const readTools=readonlyTools.json().result.tools;
     expect(readTools.slice(0,2).map((x:any)=>x.name)).toEqual(["list_garments","get_garment"]);
-    expect(readTools).toHaveLength(17); // weather search + listWeatherOverrides added to read catalog
+    expect(readTools).toHaveLength(18); // weather search + listWeatherOverrides + getWardrobeProfile added to read catalog
     expect(readTools.slice(2).every((x:any)=>x.annotations.readOnlyHint)).toBe(true);
     const forbidden = await readonlyApp.inject({ method: "POST", url: "/api/agent/actions", headers: { authorization: "Bearer read-only" }, payload: { action: "createGarment", args: { clientMutationId: garment, payload: { name: "x" } } } });
     expect(forbidden.statusCode).toBe(403);

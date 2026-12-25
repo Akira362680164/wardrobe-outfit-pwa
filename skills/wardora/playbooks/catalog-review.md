@@ -16,9 +16,10 @@
 - **`styles`**：`casual` / `sweet` / `elegant` / `commute` / `outdoor` / `dinner` / `vacation`；按设计/版型/场景挑 1–3 个，不按价格或品牌定风格。
 - **`temperatureRange: { minC?, maxC? }`**：环境气温参考区间（非单件性能保证），按常见内搭/外搭、活动强度与风体感取整数区间，不填虚假小数；硬壳防风不等同羽绒保暖。AI 估算值须追加写入 `notes`（保留旧备注，注明估算依据）。包、首饰、非保暖配饰合法留空；用户已确认值优先于 AI 推断。
 
-## 三、何时标待核对（高置信直接入库）
+## 三、何时标待核对（高置信直接入库） & `wearProfile` 懒填充
 
 - **高置信直接入库**：`create_garment` 不加 `needsReview` / `reviewIssues`；禁止因 AI 还原图片、近似来源或入库时间批量标待核对。图片质量/同步问题单独记录，不伪造属性核对项。
+- **`wearProfile` 懒填充（含十轴 `styleAffinity`）**：新衣物高置信入库时顺带填写有把握的 `layerSuitability` / `sceneSuitability` / `functionalFeatures`（来源标 `ai_inferred` 或 `verified_source`），以及 `styleAffinity` 中最确定的 2–4 个轴（离散档位 `0`–`3`），其余字段直接留空不猜；**不做存量旧衣批量 AI 猜测回填，也不因未填 `wearProfile` 标 `needsReview`**。
 - **仅真实影响搭配的关键不确定项标 `pending`**：字段限 `category` / `subcategory` / `colors` / `seasons` / `styles` / `temperatureRange` / `material` / `name`（每字段最多 1 项）。
 - **不因此标待核对**：未知官方色号、SKU/货号、尺码、成衣实寸、价格、存放位置、不适用温区。
 - **旧版 `legacy` 标记**：历史 `needsReview: true` 但无结构化原因的记录只展示「旧版待核对标记，原始原因未记录」，严禁编造具体原因或批量清除。

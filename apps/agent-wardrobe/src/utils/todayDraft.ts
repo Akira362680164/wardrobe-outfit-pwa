@@ -1,6 +1,7 @@
 import type {
   Garment,
   LatestPush,
+  OutfitLayoutMember,
   PlanEntry,
   TodayView,
 } from '../contract';
@@ -11,8 +12,11 @@ export interface TodayDraft {
   basePlanRevision: number;
   baseTitle: string;
   baseScene?: string;
+  baseNotes?: string;
   originalItemIds: string[];
   itemIds: string[];
+  originalLayoutMembers?: OutfitLayoutMember[];
+  layoutMembers?: OutfitLayoutMember[];
 }
 
 export interface DraftAdoptArgs {
@@ -20,6 +24,8 @@ export interface DraftAdoptArgs {
   title: string;
   scene?: string;
   itemIds: string[];
+  layoutMembers?: OutfitLayoutMember[];
+  notes?: string;
   clientMutationId: string;
 }
 
@@ -51,39 +57,65 @@ function sameIdSet(a: string[], b: string[]): boolean {
   return b.every((id) => set.has(id));
 }
 
+function cloneLayoutMembers(list?: readonly OutfitLayoutMember[]): OutfitLayoutMember[] | undefined {
+  return list?.length ? list.map((m) => ({ ...m })) : undefined;
+}
+
 export function createTodayDraft(date: string, plan: PlanEntry): TodayDraft {
+  const layoutMembers = cloneLayoutMembers(plan.layoutMembers);
   return {
     date,
     basePlanId: plan.id,
     basePlanRevision: plan.revision,
     baseTitle: plan.title,
     baseScene: plan.scene,
+    ...(plan.notes ? { baseNotes: plan.notes } : {}),
     originalItemIds: [...plan.itemIds],
     itemIds: [...plan.itemIds],
+    ...(layoutMembers ? { originalLayoutMembers: cloneLayoutMembers(layoutMembers), layoutMembers } : {}),
   };
 }
 
 export function isDraftDirty(draft: TodayDraft): boolean {
-  return !sameIdList(draft.itemIds, draft.originalItemIds);
+  if (!sameIdList(draft.itemIds, draft.originalItemIds)) return true;
+  return JSON.stringify(draft.layoutMembers ?? []) !== JSON.stringify(draft.originalLayoutMembers ?? []);
 }
 
 export function replaceDraftItem(
   draft: TodayDraft,
   slotIndex: number,
   garmentId: string,
+  garmentMap?: ReadonlyMap<string, Pick<Garment, 'category'>>,
 ): TodayDraft {
   if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex >= draft.itemIds.length) {
     return draft;
   }
-  if (draft.itemIds[slotIndex] === garmentId) return draft;
+  const previousId = draft.itemIds[slotIndex]!;
+  if (previousId === garmentId) return draft;
   if (draft.itemIds.includes(garmentId)) return draft;
   const itemIds = [...draft.itemIds];
   itemIds[slotIndex] = garmentId;
-  return { ...draft, itemIds };
+
+  let layoutMembers = draft.layoutMembers;
+  if (layoutMembers?.length) {
+    const prevCat = garmentMap?.get(previousId)?.category;
+    const nextCat = garmentMap?.get(garmentId)?.category;
+    const sameCategory = !prevCat || !nextCat || prevCat === nextCat;
+    const nextLayout = sameCategory
+      ? layoutMembers.map((m) => (m.garmentId === previousId ? { ...m, garmentId } : { ...m }))
+      : layoutMembers.filter((m) => m.garmentId !== previousId).map((m) => ({ ...m }));
+    layoutMembers = nextLayout.length ? nextLayout : undefined;
+  }
+
+  return { ...draft, itemIds, layoutMembers };
 }
 
 export function restoreDraft(draft: TodayDraft): TodayDraft {
-  return { ...draft, itemIds: [...draft.originalItemIds] };
+  return {
+    ...draft,
+    itemIds: [...draft.originalItemIds],
+    layoutMembers: cloneLayoutMembers(draft.originalLayoutMembers),
+  };
 }
 
 export function isDraftStale(draft: TodayDraft, today: TodayView): boolean {
@@ -128,13 +160,16 @@ export function diffDraftSlots(
   return changes;
 }
 
-/** 显式采用只带 date/title/scene/itemIds/clientMutationId，不携带旧 outfitId 或 planId。 */
+/** 显式采用只带 date/title/scene/itemIds/layoutMembers?/notes?/clientMutationId，不携带旧 outfitId 或 planId。 */
 export function buildDraftAdoptArgs(draft: TodayDraft, clientMutationId: string): DraftAdoptArgs {
+  const layoutMembers = cloneLayoutMembers(draft.layoutMembers);
   return {
     date: draft.date,
     title: draft.baseTitle,
     scene: draft.baseScene,
     itemIds: [...draft.itemIds],
+    ...(layoutMembers ? { layoutMembers } : {}),
+    ...(draft.baseNotes ? { notes: draft.baseNotes } : {}),
     clientMutationId,
   };
 }
@@ -145,6 +180,8 @@ export function draftPayloadSignature(draft: TodayDraft): string {
     title: draft.baseTitle,
     scene: draft.baseScene ?? null,
     itemIds: draft.itemIds,
+    layoutMembers: draft.layoutMembers ?? [],
+    notes: draft.baseNotes ?? null,
   });
 }
 
@@ -173,11 +210,12 @@ export function resolvePlanReason(
   return '';
 }
 
-/** 采用写入后必须用 GET getToday 读回确认新主推 id 与 itemIds 一致，才可清空草稿。 */
+/** 采用写入后必须用 GET getToday 读回确认新主推 id 与 itemIds（及 layoutMembers 若提供）一致，才可清空草稿。 */
 export function isAdoptedPlanConfirmed(
   today: TodayView,
   adoptedPlan: PlanEntry,
   expectedItemIds: string[],
+  expectedLayoutMembers?: readonly OutfitLayoutMember[],
 ): boolean {
   if (today.worn) return false;
   const primary = today.primary;
@@ -185,5 +223,19 @@ export function isAdoptedPlanConfirmed(
   if (primary.id !== adoptedPlan.id) return false;
   if (!sameIdList(primary.itemIds, adoptedPlan.itemIds)) return false;
   if (!sameIdList(primary.itemIds, expectedItemIds)) return false;
+  if (expectedLayoutMembers?.length) {
+    const key = (list?: readonly OutfitLayoutMember[]) =>
+      JSON.stringify(
+        [...(list ?? [])]
+          .map((m) => ({
+            garmentId: m.garmentId,
+            layerRole: m.layerRole ?? null,
+            layerOrder: m.layerOrder ?? null,
+            bodyZone: m.bodyZone ?? null,
+          }))
+          .sort((a, b) => a.garmentId.localeCompare(b.garmentId)),
+      );
+    if (key(primary.layoutMembers) !== key(expectedLayoutMembers)) return false;
+  }
   return true;
 }

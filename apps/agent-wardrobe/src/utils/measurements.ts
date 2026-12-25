@@ -73,17 +73,17 @@ export function measurementFrameScale(item:{category?:string;subcategory?:string
   switch(item.category){
     case 'tops':
       actual=d.garmentLength;
-      reference=short?51:long||['overcoat','trench_coat','down_jacket','fur','cape'].includes(sub)?96:
-        ['suit_jacket','denim_jacket','baseball_jacket','jacket','leather_jacket','padded_fleece'].includes(sub)?67:62;
+      reference=short?51:long||['overcoat','trench_coat','fur','cape','raincoat'].includes(sub)?96:
+        ['down_jacket','hardshell','softshell','wind_shell','insulated_jacket','suit_jacket','blazer','denim_jacket','baseball_jacket','bomber_jacket','jacket','leather_jacket','padded_fleece','fleece_jacket'].includes(sub)?70:62;
       break;
     case 'one_piece':actual=d.garmentLength;reference=short?83:105;break;
     case 'pants':actual=d.pantsOutseam;reference=sub.includes('shorts')||/短裤|热裤/.test(name)?45:102;break;
     case 'skirts':actual=d.skirtLength;reference=short?43:long?86:65;break;
     case 'shoes':
-      if(sub==='long_boots'){actual=d.bootShaftHeight;reference=40;}
+      if(['long_boots','hiking_boots','rain_boots'].includes(sub)&&d.bootShaftHeight!==undefined){actual=d.bootShaftHeight;reference=40;}
       else {actual=d.shoeOutsoleLength;reference=28;}
       break;
-    case 'bags':actual=d.bagHeight;reference=sub==='clutch'?17:sub==='luggage'?48:sub==='backpack'?40:30;break;
+    case 'bags':actual=d.bagHeight;reference=sub==='clutch'?17:['luggage','suitcase','duffel_bag'].includes(sub)?48:['backpack','hiking_backpack','daypack'].includes(sub)?42:30;break;
     default:return 1; // chain/hat opening length isn't visual height
   }
   if(actual===undefined)return 1;

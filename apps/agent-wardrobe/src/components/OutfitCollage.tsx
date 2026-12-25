@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import type { Garment } from '../contract';
+import type { Garment, OutfitLayoutMember } from '../contract';
 import { buildCollageLayout, pickPrimaryImage, type CollagePlacement } from '../utils/collageLayout';
 import {
   parseTransformLinear,
@@ -120,6 +120,7 @@ function CollageMedia({
 
 export function OutfitCollage({
   items,
+  layoutMembers,
   variant = 'main',
   interactive = false,
   ariaLabel,
@@ -127,6 +128,7 @@ export function OutfitCollage({
   onRefreshSignature,
 }: {
   items: OutfitCollageItem[];
+  layoutMembers?: readonly OutfitLayoutMember[];
   variant?: 'main' | 'compact';
   interactive?: boolean;
   ariaLabel?: string;
@@ -139,18 +141,28 @@ export function OutfitCollage({
     setFailedMap((prev) => (Boolean(prev[key]) === missing ? prev : { ...prev, [key]: missing }));
   }, []);
 
-  const placements = useMemo(
-    () =>
-      buildCollageLayout(
-        items.map((item) => ({
+  const placements = useMemo(() => {
+    const memberById = new Map<string, OutfitLayoutMember>();
+    for (const member of layoutMembers ?? []) memberById.set(member.garmentId, member);
+    return buildCollageLayout(
+      items.map((item) => {
+        const meta = memberById.get(item.id);
+        const primary = pickPrimaryImage(item.garment?.images);
+        return {
+          id: item.id,
           category: item.garment?.category,
           subcategory: item.garment?.subcategory,
           name: item.garment?.name,
           measurements: item.garment?.measurements,
-        })),
-      ),
-    [items],
-  );
+          warmth: item.garment?.warmth,
+          layerRole: meta?.layerRole,
+          layerOrder: meta?.layerOrder,
+          bodyZone: meta?.bodyZone,
+          foregroundBox: primary?.foregroundBox,
+        };
+      }),
+    );
+  }, [items, layoutMembers]);
 
   if (items.length === 0) return null;
 

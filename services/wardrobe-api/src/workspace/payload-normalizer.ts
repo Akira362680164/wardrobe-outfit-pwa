@@ -1,4 +1,4 @@
-import { GarmentMeasurementsSchema, type GarmentMeasurements, type GarmentReviewIssue } from "@wardrobe/cloud-contracts";
+import { GarmentMeasurementsSchema, GarmentObservationSchema, GarmentWearProfileSchema, type GarmentMeasurements, type GarmentReviewIssue, type GarmentWearProfile } from "@wardrobe/cloud-contracts";
 import { normalizeGarmentReview } from "./garment-review.js";
 import { WorkspaceApiError } from "./errors.js";
 import {
@@ -23,6 +23,13 @@ export function validateGarmentMeasurements(value:unknown):GarmentMeasurements|u
   return parsed.data;
 }
 
+export function validateGarmentWearProfile(value:unknown):GarmentWearProfile|undefined {
+  if(value===null||value===undefined)return undefined;
+  const parsed=GarmentWearProfileSchema.safeParse(value);
+  if(!parsed.success)throw new WorkspaceApiError(422,"invalid_request","衣物动态档案 wearProfile 格式无效");
+  return parsed.data;
+}
+
 export function normalizeGarmentPayload(payload: Record<string, unknown>): Record<string, unknown> {
   const detected:GarmentReviewIssue[]=[];
   const next=normalizeCatalogItemPayload(payload,detected);
@@ -30,6 +37,17 @@ export function normalizeGarmentPayload(payload: Record<string, unknown>): Recor
   const measurements=validateGarmentMeasurements(payload.measurements);
   if(measurements!==undefined)next.measurements=measurements;
   else delete next.measurements;
+  if(Object.prototype.hasOwnProperty.call(payload,"wearProfile")){
+    const wearProfile=validateGarmentWearProfile(payload.wearProfile);
+    if(wearProfile!==undefined)next.wearProfile=wearProfile;
+    else delete next.wearProfile;
+  }
+  if(Array.isArray(payload.observations)){
+    next.observations=payload.observations.flatMap(entry=>{
+      const parsed=GarmentObservationSchema.safeParse(entry);
+      return parsed.success?[parsed.data]:[];
+    });
+  }
   return next;
 }
 

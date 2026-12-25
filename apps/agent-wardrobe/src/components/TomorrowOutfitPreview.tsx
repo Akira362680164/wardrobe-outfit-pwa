@@ -30,7 +30,7 @@ export function TomorrowOutfitPreview({date,forecast,garments,onOpenGarment,onTo
       {p.status==='worn'&&<span className="badge badge-success">已记录穿着</span>}
       {p.scene&&<div className="today-main-scene">{p.scene}</div>}
       {p.notes&&<p className="today-main-reason">{p.notes}</p>}
-      {!!items.length&&<OutfitCollage items={items} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} onRefreshSignature={()=>void query.refetch()} ariaLabel={p.title+'单品拼贴'}/>}
+      {!!items.length&&<OutfitCollage items={items} layoutMembers={p.layoutMembers} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} onRefreshSignature={()=>void query.refetch()} ariaLabel={p.title+'单品拼贴'}/>}
       {imagePrompt&&<button type="button" className="tap-link" aria-label={'复制穿搭生图指令：'+p.title} onClick={()=>void copy(imagePrompt,'穿搭生图指令已复制，回 AI 对话粘贴即可')}>复制穿搭生图指令</button>}
    </section>;
  }

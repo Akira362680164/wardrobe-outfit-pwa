@@ -444,7 +444,7 @@ export function OutfitsView({
                     <h2 className="saved-outfit-title">{o.name}</h2>
                     <ChevronRight size={16} aria-hidden="true" className="saved-outfit-chevron" />
                   </div>
-                  <SavedOutfitFlatLay itemIds={o.itemIds} garmentMap={garmentMap} resolving={resolvingMembers}
+                  <SavedOutfitFlatLay itemIds={o.itemIds} layoutMembers={o.layoutMembers} garmentMap={garmentMap} resolving={resolvingMembers}
                     onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />
                 </button>
               ))}
@@ -776,7 +776,7 @@ export function OutfitsView({
                     </span>
                   </SmartImage>
                 </div>
-              ) : <SavedOutfitFlatLay itemIds={outfitDetailQuery.data.itemIds} garmentMap={garmentMap} resolving={resolvingMembers}
+              ) : <SavedOutfitFlatLay itemIds={outfitDetailQuery.data.itemIds} layoutMembers={outfitDetailQuery.data.layoutMembers} garmentMap={garmentMap} resolving={resolvingMembers}
                 onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />}
               {outfitImagePrompt ? (
                 <button type="button" className="tap-link" style={{ margin: 0, width: '100%', justifyContent: 'center' }}

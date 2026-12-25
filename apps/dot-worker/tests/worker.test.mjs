@@ -49,10 +49,10 @@ async function assertNoLeak(res) {
 
 test('catalog discovery matches exported schemas and fails closed without secrets/origin', async () => {
   const exported = JSON.parse(await readFile('../../docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json', 'utf8'));
-  assert.equal(exported.length, 42);
+  assert.equal(exported.length, 46);
   const t = await worker.fetch(make('/mcp', { body: rpc('tools/list'), identity: null, origin: null }), {});
   const list = (await t.json()).result.tools;
-  assert.equal(list.length, 42);
+  assert.equal(list.length, 46);
   assert.deepEqual(list, exported);
   assert.equal((await worker.fetch(make('/api/actions', { body: action('getSyncVersion') }), { ...env, WARDROBE_SITE_ORIGIN: '' })).status, 403);
   assert.equal((await worker.fetch(make('/api/actions', { body: action('getSyncVersion') }), { ...env, WARDROBE_API_ORIGIN: 'http://insecure.example.test' })).status, 401);
@@ -63,7 +63,7 @@ test('catalog discovery matches exported schemas and fails closed without secret
   const ver = await verRes.json();
   const expectedVersion = JSON.parse(await readFile('../../release-version.json', 'utf8')).releaseVersion;
   assert.equal(ver.releaseVersion, expectedVersion);
-  assert.equal(ver.toolCount, 42);
+  assert.equal(ver.toolCount, 46);
 });
 
 test('forwards new Stage 4 actions, 409/429 error codes, numeric Retry-After, and blocks credential echoes', async () => {
@@ -107,13 +107,14 @@ test('forwards new Stage 4 actions, 409/429 error codes, numeric Retry-After, an
     assert.equal(leak.status, 502);
     await assertNoLeak(leak);
 
-    for (const name of ['listWeatherOverrides', 'deletePackingList', 'updateImageProvenance']) {
+    for (const name of ['listWeatherOverrides', 'deletePackingList', 'updateImageProvenance', 'getWardrobeProfile', 'updateWardrobeProfile', 'recordGarmentObservation', 'updateGarmentObservation']) {
       const r = await worker.fetch(make('/api/actions', { body: action(name, {}) }), env);
       assert.equal(r.status, 200, name);
       const m = await worker.fetch(make('/mcp', { body: rpc('tools/call', { name: name.toLowerCase(), arguments: {} }), origin: null }), env);
       assert.equal((await m.json()).result.isError, false, name);
     }
     assert.ok(seen.some((s) => s.url.endsWith('/wardrobe/mcp') && s.body.params.name === 'listWeatherOverrides'));
+    assert.ok(seen.some((s) => s.url.endsWith('/wardrobe/mcp') && s.body.params.name === 'getWardrobeProfile'));
   } finally {
     globalThis.fetch = saved;
   }

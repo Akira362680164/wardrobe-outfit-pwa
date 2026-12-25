@@ -258,6 +258,38 @@ describe('replacement candidates and reason', () => {
     ]);
   });
 
+  it('migrates layoutMembers on same-category swap and drops entry on cross-category swap', () => {
+    const plan = makePlan({
+      itemIds: ['g-01', 'g-05', 'g-15'],
+      layoutMembers: [
+        { garmentId: 'g-01', layerRole: 'outer', layerOrder: 0 },
+        { garmentId: 'g-05', layerRole: 'mid', layerOrder: 1 },
+      ],
+    });
+    const map = new Map([
+      ['g-01', { category: 'tops' }],
+      ['g-05', { category: 'tops' }],
+      ['g-08', { category: 'tops' }],
+      ['g-15', { category: 'pants' }],
+      ['g-99', { category: 'skirts' }],
+    ]);
+    const draft = createTodayDraft('2026-12-24', plan);
+    const sameCat = replaceDraftItem(draft, 1, 'g-08', map);
+    expect(sameCat.layoutMembers).toEqual([
+      { garmentId: 'g-01', layerRole: 'outer', layerOrder: 0 },
+      { garmentId: 'g-08', layerRole: 'mid', layerOrder: 1 },
+    ]);
+    expect(buildDraftAdoptArgs(sameCat, 'mut-lm').layoutMembers).toEqual(sameCat.layoutMembers);
+
+    const crossCat = replaceDraftItem(sameCat, 0, 'g-99', map);
+    expect(crossCat.layoutMembers).toEqual([
+      { garmentId: 'g-08', layerRole: 'mid', layerOrder: 1 },
+    ]);
+    const restored = restoreDraft(crossCat);
+    expect(restored.layoutMembers).toEqual(plan.layoutMembers);
+    expect(isDraftDirty(restored)).toBe(false);
+  });
+
   it('resolves concrete reason from notes or matching push, never filler copy or stale swapped items', () => {
     const plan = makePlan();
     const push: LatestPush = {

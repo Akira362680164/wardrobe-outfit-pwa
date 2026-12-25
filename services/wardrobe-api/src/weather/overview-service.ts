@@ -226,8 +226,8 @@ function endpointEvidence(results: Array<[WeatherEndpoint, WeatherCacheResult<an
   })).sort((a, b) => a.endpoint.localeCompare(b.endpoint));
 }
 function attributionOf(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) {
-  const sources = [...new Set(results.flatMap(([, value]) => value.sources))];
-  const license = [...new Set(results.flatMap(([, value]) => value.license))];
+  const sources = [...new Set(results.flatMap(([, value]) => value.sources))].sort();
+  const license = [...new Set(results.flatMap(([, value]) => value.license))].sort();
   return results.length ? { label: "天气服务由 QWeather 提供" as const, url: "https://www.qweather.com" as const, sources, license } : undefined;
 }
 function hasKnownProviderTimestamp(value: WeatherCacheResult<any>) {

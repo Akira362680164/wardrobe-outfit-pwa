@@ -4,6 +4,7 @@ import {
   SEASON_VALUES,
   STYLE_VALUES,
 } from "@wardrobe/domain-catalog";
+import { ImageForegroundBoxSchema } from "./layout-members.js";
 
 export const WorkspaceEntityKindSchema = z.enum([
   "garment",
@@ -51,6 +52,7 @@ export const WorkspaceAssetReferenceSchema = z.object({
   mimeType: z.string().regex(/^image\/[a-z0-9.+-]+$/),
   width: z.number().int().positive().optional(),
   height: z.number().int().positive().optional(),
+  foregroundBox: ImageForegroundBoxSchema.optional(),
   variantSha256: z
     .record(
       z.enum(["original", "thumbnail"]),

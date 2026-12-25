@@ -19,6 +19,7 @@ import {
   AssetDeleteResponseSchema,
   AssetManifestResponseSchema,
   AssetUploadResponseSchema,
+  ImageForegroundBoxSchema,
   TemporaryAssetSessionSchema,
   TemporaryAssetSessionStatusSchema,
   TemporaryAssetUploadResponseSchema,
@@ -100,7 +101,13 @@ export class AssetService {
       await this.storage.save({ storageKey, bytes: input.bytes, expectedSha256: String(expected.sha256), expectedSizeBytes: Number(expected.sizeBytes), mimeType: input.mimeType });
     } catch (error) { throw mapStorageError(error); }
     const now = new Date();
-    const metadata = { storageKey, sha256: expected.sha256, mimeType: expected.mimeType, sizeBytes: expected.sizeBytes, width: expected.width, height: expected.height, completedAt: now.toISOString(), status: "uploaded" };
+    const fgParsed = variant === "thumbnail" ? ImageForegroundBoxSchema.safeParse(expected.foregroundBox) : undefined;
+    const metadata = {
+      storageKey, sha256: expected.sha256, mimeType: expected.mimeType, sizeBytes: expected.sizeBytes,
+      width: expected.width, height: expected.height,
+      ...(fgParsed?.success ? { foregroundBox: fgParsed.data } : {}),
+      completedAt: now.toISOString(), status: "uploaded",
+    };
     try {
       const changed=await this.database().update(assets).set({
         uploadStatus: "uploaded", sha256: String(expected.sha256), mimeType: input.mimeType, sizeBytes: Number(expected.sizeBytes),

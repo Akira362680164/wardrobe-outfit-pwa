@@ -4,7 +4,7 @@ import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { GARMENT_CATEGORY_IDS, GARMENT_STATUS_VALUES, COLOR_CATALOG } from "@wardrobe/domain-catalog";
-import { WorkspaceCreateCommandSchema, GarmentMeasurementsSchema, GarmentReviewIssuesSchema, ImageProvenanceSchema } from "@wardrobe/cloud-contracts";
+import { WorkspaceCreateCommandSchema, GarmentMeasurementsSchema, GarmentReviewIssuesSchema, GarmentWearProfileSchema, ImageProvenanceSchema } from "@wardrobe/cloud-contracts";
 import type { SessionService } from "../auth/session.js";
 import { AuthApiError } from "../auth/registrations.js";
 import { AssetApiError, type AssetService } from "../assets/service.js";
@@ -17,7 +17,7 @@ import { PersonalAgentGrantService, type AgentScope } from "./grants.js";
 import { registerUiRoutes } from "./ui-routes.js";
 import { isUiMcpTool, runUiMcpTool, uiMcpTools, jsonSchema } from "./ui-mcp.js";
 import { prepareUiImage, stageUiImage } from "./ui-image-write.js";
-import { validateGarmentMeasurements } from "../workspace/payload-normalizer.js";
+import { validateGarmentMeasurements, validateGarmentWearProfile } from "../workspace/payload-normalizer.js";
 import { AgentWeatherService, type AgentWeatherServiceLike } from "./ui-weather.js";
 
 const ScopeSchema = z.enum(["wardrobe:read", "wardrobe:write", "images:read"]);
@@ -56,6 +56,7 @@ const CreateGarmentPayloadDocSchema = z.object({
   wornDates: z.array(z.string()).optional(),
   locationId: z.string().min(1).max(200).optional(),
   measurements: GarmentMeasurementsSchema.nullable().optional(),
+  wearProfile: GarmentWearProfileSchema.nullable().optional(),
   needsReview: z.boolean().optional(),
   reviewIssues: GarmentReviewIssuesSchema.optional(),
 });
@@ -348,9 +349,10 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
       }
     }
 
-    // Reject invalid measurements, review metadata, or disallowed provenance
+    // Reject invalid measurements, wearProfile, review metadata, or disallowed provenance
     // before expensive image decoding or staging.
     validateGarmentMeasurements(input.payload.measurements);
+    validateGarmentWearProfile(input.payload.wearProfile);
     validateInitialGarmentReview(input.payload);
     if (input.image?.provenance?.kind === "ai_generated_outfit") {
       throw new WorkspaceApiError(422, "invalid_request", "单品图不能标作AI套装");
@@ -368,7 +370,7 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
         const prepared = await prepareUiImage({ mimeType: input.image.mimeType, base64: input.image.base64, provenance: input.image.provenance });
         const session = await context.assets.createTemporarySession({ userId: context.userId, deviceId, clientMutationId: mutationId, entityType: "garment", slots: [
           { fieldName: input.image.fieldName, variant: "original", sha256: prepared.digest, mimeType: input.image.mimeType, sizeBytes: prepared.bytes.length, width: prepared.width, height: prepared.height },
-          { fieldName: input.image.fieldName, variant: "thumbnail", sha256: prepared.thumbnailDigest, mimeType: "image/webp", sizeBytes: prepared.thumbnail.length, width: prepared.thumbWidth, height: prepared.thumbHeight },
+          { fieldName: input.image.fieldName, variant: "thumbnail", sha256: prepared.thumbnailDigest, mimeType: "image/webp", sizeBytes: prepared.thumbnail.length, width: prepared.thumbWidth, height: prepared.thumbHeight, ...(prepared.foregroundBox ? { foregroundBox: prepared.foregroundBox } : {}) },
         ] });
         stagedSessionId = session.sessionId;
         if (session.assets.length !== 2) throw new WorkspaceApiError(500, "server", "图片会话创建失败", true);
