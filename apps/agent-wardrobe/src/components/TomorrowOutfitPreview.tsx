@@ -21,7 +21,7 @@ export function TomorrowOutfitPreview({date,forecast,garments,onOpenGarment,onTo
  const plan=tomorrow?.worn?.date===date?tomorrow.worn:tomorrow?.primary?.date===date?tomorrow.primary:null;
  const backups=(tomorrow?.backups??[]).filter(b=>b.date===date);
  const prompt=buildTomorrowPlanPrompt(date,exactForecast);
- const copy=async(text:string)=>{const ok=await copyText(text);onToast(ok?'已复制明日穿搭指令':'复制失败，请重试',ok?'success':'warn');};
+ const copy=async(text:string,successMsg='已复制明日穿搭指令')=>{const ok=await copyText(text);onToast(ok?successMsg:'复制失败，请重试',ok?'success':'warn');};
  function planCard(p:PlanEntry,main:boolean){
    const items=p.itemIds.map(id=>({id,garment:garments.get(id)}));
    const imagePrompt=buildPlanOutfitImagePrompt(p,garments);
@@ -30,8 +30,8 @@ export function TomorrowOutfitPreview({date,forecast,garments,onOpenGarment,onTo
       {p.status==='worn'&&<span className="badge badge-success">已记录穿着</span>}
       {p.scene&&<div className="today-main-scene">{p.scene}</div>}
       {p.notes&&<p className="today-main-reason">{p.notes}</p>}
-      {!!items.length&&<OutfitCollage items={items} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} ariaLabel={p.title+'单品拼贴'}/>}
-      {imagePrompt&&<button type="button" className="tap-link" aria-label={'复制穿搭生图指令：'+p.title} onClick={()=>void copy(imagePrompt)}>复制穿搭生图指令</button>}
+      {!!items.length&&<OutfitCollage items={items} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} onRefreshSignature={()=>void query.refetch()} ariaLabel={p.title+'单品拼贴'}/>}
+      {imagePrompt&&<button type="button" className="tap-link" aria-label={'复制穿搭生图指令：'+p.title} onClick={()=>void copy(imagePrompt,'穿搭生图指令已复制，回 AI 对话粘贴即可')}>复制穿搭生图指令</button>}
    </section>;
  }
  return <div className="stack tomorrow-preview" aria-label="明日穿搭预览">

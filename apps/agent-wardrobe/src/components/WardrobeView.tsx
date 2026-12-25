@@ -14,6 +14,8 @@ import {
   garmentToDraft,
   getCategoryLabel,
   getGarmentStatusLabel,
+  getPrimaryImage,
+  getPrimaryImageIndex,
   getSeasonLabel,
   getStyleLabel,
   getSubcategoryLabel,
@@ -25,6 +27,7 @@ import {
 } from '../contract';
 import { dataSource, invalidateAllWardrobeQueries } from '../data';
 import { copyText, formatShortDate, makeMutationId, todayIsoDate } from '../utils/helpers';
+import { diffDraftFields } from '../utils/revisionConflict';
 import { buildPairWithItemPrompt, COMMON_PROMPTS } from '../utils/prompts';
 import { pendingIssues, reviewQuestion, LEGACY_REASON } from '../utils/garmentReview';
 import {closetCounts,readClosetPages,seasonForDate} from '../utils/closetCounts';
@@ -80,6 +83,8 @@ export function GarmentDetailSheet({
 }) {
   const qc = useQueryClient();
   const [editing, setEditing] = useState(false);
+  const [baseRevision, setBaseRevision] = useState<number | null>(null);
+  const [conflictItem, setConflictItem] = useState<Garment | null>(null);
   const [initialDraft, setInitialDraft] = useState<AttributeDraft | null>(null);
   const [draft, setDraft] = useState<AttributeDraft | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -88,6 +93,7 @@ export function GarmentDetailSheet({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [confirmDeleteImgId, setConfirmDeleteImgId] = useState<string | null>(null);
   const saveMutationRef = useRef<{ sig: string; id: string } | null>(null);
+  const initImgForRef = useRef<string | null>(null);
 
   const detailQuery = useQuery({
     queryKey: ['garment', garmentId],
@@ -104,24 +110,35 @@ export function GarmentDetailSheet({
 
   useEffect(() => {
     setEditing(false);
+    setBaseRevision(null);
+    setConflictItem(null);
     setFormError(null);
     setImgIndex(0);
     setConfirmDeleteOpen(false);
     setConfirmDeleteImgId(null);
     saveMutationRef.current = null;
+    initImgForRef.current = null;
   }, [garmentId]);
 
   const garment = detailQuery.data;
 
   useEffect(() => {
-    if (garment && imgIndex >= garment.images.length) {
+    if (!garment) return;
+    if (garment.id === garmentId && initImgForRef.current !== garment.id) {
+      initImgForRef.current = garment.id;
+      setImgIndex(getPrimaryImageIndex(garment.images));
+      return;
+    }
+    if (imgIndex >= garment.images.length) {
       setImgIndex(Math.max(0, garment.images.length - 1));
     }
-  }, [garment, imgIndex]);
+  }, [garment, garmentId, imgIndex]);
 
   const enterEdit = () => {
     if (!garment) return;
     const snap = garmentToDraft(garment);
+    setBaseRevision(garment.revision);
+    setConflictItem(null);
     setInitialDraft(snap);
     setDraft(snap);
     setFormError(null);
@@ -140,19 +157,29 @@ export function GarmentDetailSheet({
       onClose();
       return;
     }
+    if (err instanceof ActionError && err.code === 'mutation_conflict') {
+      saveMutationRef.current = null;
+      const msg = err.message || '操作编号已用于不同内容，请重试保存';
+      if (keepDraft) setFormError(msg);
+      else onToast(msg, 'warn');
+      return;
+    }
     if (err instanceof ActionError && err.code === 'revision_conflict') {
-      onToast('内容已在别处更新，已刷新', 'warn');
-      if (err.current) {
-        qc.setQueryData(['garment', garmentId], err.current as Garment);
-        if (keepDraft) {
-          const refreshed = garmentToDraft(err.current as Garment);
-          setInitialDraft(refreshed);
-          setDraft(refreshed);
-        }
+      let latest = err.current as Garment | undefined;
+      if (latest) {
+        qc.setQueryData(['garment', garmentId], latest);
       } else {
-        await detailQuery.refetch();
+        const refetched = await detailQuery.refetch();
+        latest = refetched.data;
       }
       await qc.invalidateQueries({ queryKey: ['garments'] });
+      if (keepDraft) {
+        saveMutationRef.current = null;
+        if (latest) setConflictItem(latest);
+        setFormError('编辑期间该单品已被更新，已保留你的草稿，请选择处理方式');
+        return;
+      }
+      onToast('内容已在别处更新，已刷新', 'warn');
       return;
     }
     const msg = err instanceof Error ? err.message : '操作失败，请重试';
@@ -164,7 +191,7 @@ export function GarmentDetailSheet({
   };
 
   const handleSave = async () => {
-    if (!garment || !initialDraft || !draft) return;
+    if (!garment || !initialDraft || !draft || baseRevision === null) return;
     const validationErr = validateAttributeDraft(draft);
     if (validationErr) {
       setFormError(validationErr);
@@ -173,10 +200,12 @@ export function GarmentDetailSheet({
     const patch = buildGarmentPatch(initialDraft, draft);
     if (Object.keys(patch).length === 0) {
       setEditing(false);
+      setBaseRevision(null);
+      setConflictItem(null);
       onToast('没有需要保存的修改', 'info');
       return;
     }
-    const sig = JSON.stringify({ id: garment.id, rev: garment.revision, patch });
+    const sig = JSON.stringify({ id: garment.id, rev: baseRevision, patch });
     if (!saveMutationRef.current || saveMutationRef.current.sig !== sig) {
       saveMutationRef.current = { sig, id: makeMutationId('g-upd') };
     }
@@ -185,7 +214,7 @@ export function GarmentDetailSheet({
     try {
       const res = await dataSource.updateGarment({
         id: garment.id,
-        expectedRevision: garment.revision,
+        expectedRevision: baseRevision,
         clientMutationId: saveMutationRef.current.id,
         patch,
       });
@@ -194,6 +223,8 @@ export function GarmentDetailSheet({
       onRecordVersion(res.syncVersion);
       await invalidateAllWardrobeQueries(qc);
       setEditing(false);
+      setBaseRevision(null);
+      setConflictItem(null);
       onToast('已保存修改', 'success');
     } catch (err) {
       await handleMutationError(err, true);
@@ -341,13 +372,61 @@ export function GarmentDetailSheet({
             onRetry={() => void detailQuery.refetch()}
           />
         ) : garment && editing && draft ? (
-          <AttributeEditor
-            draft={draft}
-            onChange={setDraft}
-            includeGarmentOnly
-            errorText={formError}
-            disabled={pendingAction !== null}
-          />
+          <div className="stack">
+            {conflictItem && initialDraft ? (
+              <section className="card-compact stack-sm" role="alert" style={{ borderColor: 'var(--color-ai)' }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>
+                  检测到并发更新（基线 v{baseRevision} → 最新 v{conflictItem.revision}）
+                </div>
+                <div className="muted-note">
+                  {(() => {
+                    const changed = diffDraftFields(initialDraft, garmentToDraft(conflictItem));
+                    return changed.length > 0
+                      ? `服务端已改动字段：${changed.join('、')}`
+                      : '服务端修订号已前进，当前字段内容与你打开编辑时一致';
+                  })()}
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      setBaseRevision(conflictItem.revision);
+                      setConflictItem(null);
+                      setFormError(null);
+                      saveMutationRef.current = null;
+                    }}
+                  >
+                    保留草稿，基于 v{conflictItem.revision} 重试
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      const refreshed = garmentToDraft(conflictItem);
+                      setBaseRevision(conflictItem.revision);
+                      setInitialDraft(refreshed);
+                      setDraft(refreshed);
+                      setConflictItem(null);
+                      setFormError(null);
+                      saveMutationRef.current = null;
+                    }}
+                  >
+                    放弃草稿，采用新版
+                  </button>
+                </div>
+              </section>
+            ) : null}
+            <AttributeEditor
+              draft={draft}
+              onChange={setDraft}
+              includeGarmentOnly
+              errorText={formError}
+              disabled={pendingAction !== null}
+            />
+          </div>
         ) : garment ? (
           <div className="detail-split">
             <div className="detail-split-media carousel-wrap">
@@ -715,7 +794,7 @@ export function WardrobeView({
                 onClick={() => onReview(g.id,[...recentReview.slice(index+1),...recentReview.slice(0,index)].map(x=>x.id))}
               >
                 <SmartImage
-                  image={g.images[0]}
+                  image={getPrimaryImage(g.images)}
                   alt={g.name}
                   onRefreshSignature={() => allQuery.refetch()}
                 >
@@ -765,7 +844,7 @@ export function WardrobeView({
               onClick={() => onOpenGarment(g.id)}
             >
               <SmartImage
-                image={g.images[0]}
+                image={getPrimaryImage(g.images)}
                 alt={g.name}
                 onRefreshSignature={() => listQuery.refetch()}
               >

@@ -123,4 +123,9 @@ describe("detail-only AQI cache and local date isolation",()=>{
   expect(detail.weatherDetail).toMatchObject({date:tomorrow,city:"上海",airQualityStatus:"provider_unavailable"});
   expect(getAirQuality).toHaveBeenCalledTimes(1);
  });
+ it("refuses QAQI-only fallback for non-Shanghai China timezones such as Asia/Urumqi",async()=>{
+  const urumqi={locationId:"101130101",displayName:"乌鲁木齐",timezone:"Asia/Urumqi",centroidLatitude:43.82,centroidLongitude:87.62};
+  const noLocal=new AirQualityService({getAirQuality:async()=>parseAirQuality({metadata:meta,indexes:[idx(1,"qaqi")]},"current")} as any,()=>now);
+  expect((await noLocal.detail(context(urumqi),today,today)).airQualityStatus).toBe("insufficient_evidence");
+ });
 });

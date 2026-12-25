@@ -6,8 +6,10 @@ import {
   extractDomain,
   formatPrice,
   getCategoryLabel,
+  getPrimaryImage,
   getSeasonLabel,
   getStyleLabel,
+  getSubcategoryLabel,
   getWishlistStatusLabel,
   validateAttributeDraft,
   VERDICT_LABELS,
@@ -20,6 +22,8 @@ import {
 } from '../contract';
 import { dataSource, invalidateAllWardrobeQueries } from '../data';
 import { copyText, formatShortDate, makeMutationId } from '../utils/helpers';
+import { readClosetPages } from '../utils/closetCounts';
+import { diffDraftFields } from '../utils/revisionConflict';
 import { COMMON_PROMPTS, buildWishlistOutfitImagePrompt } from '../utils/prompts';
 import { AttributeEditor } from './AttributeEditor';
 import {
@@ -74,6 +78,8 @@ export function WishlistView({
   const [editing, setEditing] = useState(false);
   const [initialDraft, setInitialDraft] = useState<AttributeDraft | null>(null);
   const [draft, setDraft] = useState<AttributeDraft | null>(null);
+  const [baseRevision, setBaseRevision] = useState<number | null>(null);
+  const [conflictItem, setConflictItem] = useState<WishlistItem | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [pendingAction, setPendingAction] = useState<string | null>(null);
   const [confirmBuy, setConfirmBuy] = useState(false);
@@ -100,12 +106,19 @@ export function WishlistView({
   const detailQuery = useQuery({
     queryKey: ['wishlist-item', selectedId],
     enabled: Boolean(selectedId),
-    queryFn: () => dataSource.getWishlistItem({ id: selectedId! }),
+    queryFn: async () => {
+      try {
+        return await dataSource.getWishlistItem({ id: selectedId! });
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+        throw err;
+      }
+    },
   });
 
   const garmentsQuery = useQuery({
     queryKey: ['garments', 'all-index'],
-    queryFn: () => dataSource.listGarments({ limit: 200 }),
+    queryFn: () => readClosetPages(dataSource),
   });
 
   const garmentMap = useMemo(() => {
@@ -116,6 +129,8 @@ export function WishlistView({
 
   useEffect(() => {
     setEditing(false);
+    setBaseRevision(null);
+    setConflictItem(null);
     setFormError(null);
     setConfirmBuy(false);
     setConfirmDelete(false);
@@ -127,6 +142,8 @@ export function WishlistView({
   const enterEdit = () => {
     if (!item) return;
     const snap = wishlistToDraft(item);
+    setBaseRevision(item.revision);
+    setConflictItem(null);
     setInitialDraft(snap);
     setDraft(snap);
     setFormError(null);
@@ -139,12 +156,29 @@ export function WishlistView({
       onDisconnected();
       return;
     }
+    if (err instanceof ActionError && err.code === 'mutation_conflict') {
+      saveMutRef.current = null;
+      const msg = err.message || '操作编号已用于不同内容，请重试保存';
+      if (keepDraft) setFormError(msg);
+      else onToast(msg, 'warn');
+      return;
+    }
     if (err instanceof ActionError && err.code === 'revision_conflict') {
-      onToast('内容已在别处更新，已刷新', 'warn');
-      if (err.current) {
-        qc.setQueryData(['wishlist-item', selectedId], err.current as WishlistItem);
+      let latest = err.current as WishlistItem | undefined;
+      if (latest) {
+        qc.setQueryData(['wishlist-item', selectedId], latest);
+      } else {
+        const refetched = await detailQuery.refetch();
+        latest = refetched.data;
       }
       await invalidateAllWardrobeQueries(qc);
+      if (keepDraft) {
+        saveMutRef.current = null;
+        if (latest) setConflictItem(latest);
+        setFormError('编辑期间该种草项已被更新，已保留你的草稿，请选择处理方式');
+        return;
+      }
+      onToast('内容已在别处更新，已刷新', 'warn');
       return;
     }
     const msg = err instanceof Error ? err.message : '操作失败，请重试';
@@ -156,7 +190,7 @@ export function WishlistView({
   };
 
   const handleSave = async () => {
-    if (!item || !initialDraft || !draft) return;
+    if (!item || !initialDraft || !draft || baseRevision === null) return;
     const valErr = validateAttributeDraft(draft);
     if (valErr) {
       setFormError(valErr);
@@ -165,10 +199,12 @@ export function WishlistView({
     const patch = buildWishlistPatch(initialDraft, draft);
     if (Object.keys(patch).length === 0) {
       setEditing(false);
+      setBaseRevision(null);
+      setConflictItem(null);
       onToast('没有需要保存的修改', 'info');
       return;
     }
-    const sig = JSON.stringify({ id: item.id, rev: item.revision, patch });
+    const sig = JSON.stringify({ id: item.id, rev: baseRevision, patch });
     if (!saveMutRef.current || saveMutRef.current.sig !== sig) {
       saveMutRef.current = { sig, id: makeMutationId('w-upd') };
     }
@@ -177,7 +213,7 @@ export function WishlistView({
     try {
       const res = await dataSource.updateWishlistItem({
         id: item.id,
-        expectedRevision: item.revision,
+        expectedRevision: baseRevision,
         clientMutationId: saveMutRef.current.id,
         patch,
       });
@@ -186,6 +222,8 @@ export function WishlistView({
       onRecordVersion(res.syncVersion);
       await qc.invalidateQueries({ queryKey: ['wishlist'] });
       setEditing(false);
+      setBaseRevision(null);
+      setConflictItem(null);
       onToast('已保存修改', 'success');
     } catch (err) {
       await handleError(err, true);
@@ -309,7 +347,7 @@ export function WishlistView({
                 onClick={() => setSelectedId(w.id)}
               >
                 <SmartImage
-                  image={w.images[0]}
+                  image={getPrimaryImage(w.images)}
                   alt={w.name}
                   onRefreshSignature={() => listQuery.refetch()}
                 >
@@ -397,23 +435,76 @@ export function WishlistView({
       >
         {detailQuery.isLoading ? (
           <div className="skeleton" style={{ aspectRatio: '3 / 4', maxWidth: 300, margin: '0 auto', borderRadius: 22 }} />
-        ) : item && editing && draft ? (
-          <AttributeEditor
-            draft={draft}
-            onChange={setDraft}
-            includeGarmentOnly={false}
-            errorText={formError}
-            disabled={pendingAction !== null}
+        ) : detailQuery.isError ? (
+          <ErrorBlock
+            message={detailQuery.error instanceof Error ? detailQuery.error.message : '加载种草详情失败'}
+            onRetry={() => void detailQuery.refetch()}
           />
+        ) : item && editing && draft ? (
+          <div className="stack">
+            {conflictItem && initialDraft ? (
+              <section className="card-compact stack-sm" role="alert" style={{ borderColor: 'var(--color-ai)' }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>
+                  检测到并发更新（基线 v{baseRevision} → 最新 v{conflictItem.revision}）
+                </div>
+                <div className="muted-note">
+                  {(() => {
+                    const changed = diffDraftFields(initialDraft, wishlistToDraft(conflictItem));
+                    return changed.length > 0
+                      ? `服务端已改动字段：${changed.join('、')}`
+                      : '服务端修订号已前进，当前字段内容与你打开编辑时一致';
+                  })()}
+                </div>
+                <div className="row">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      setBaseRevision(conflictItem.revision);
+                      setConflictItem(null);
+                      setFormError(null);
+                      saveMutRef.current = null;
+                    }}
+                  >
+                    保留草稿，基于 v{conflictItem.revision} 重试
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => {
+                      const refreshed = wishlistToDraft(conflictItem);
+                      setBaseRevision(conflictItem.revision);
+                      setInitialDraft(refreshed);
+                      setDraft(refreshed);
+                      setConflictItem(null);
+                      setFormError(null);
+                      saveMutRef.current = null;
+                    }}
+                  >
+                    放弃草稿，采用新版
+                  </button>
+                </div>
+              </section>
+            ) : null}
+            <AttributeEditor
+              draft={draft}
+              onChange={setDraft}
+              includeGarmentOnly={false}
+              errorText={formError}
+              disabled={pendingAction !== null}
+            />
+          </div>
         ) : item ? (
           <div className="detail-split">
             <div className="detail-split-media carousel-stage">
-              <SmartImage image={item.images[0]} alt={item.name} variant="original">
+              <SmartImage image={getPrimaryImage(item.images)} alt={item.name} variant="original">
                 <span className={`media-corner-badge ${verdictCornerClass(item.assessment?.verdict)}`}>
                   {VERDICT_LABELS[item.assessment?.verdict ?? 'unknown']}
                 </span>
               </SmartImage>
-              <ImageSourceNote image={item.images[0]} />
+              <ImageSourceNote image={getPrimaryImage(item.images)} />
             </div>
 
             <div className="stack">
@@ -475,7 +566,7 @@ export function WishlistView({
                             className="combo-thumb-btn"
                             onClick={() => onOpenGarment(gid)}
                           >
-                            <SmartImage image={g?.images[0]} alt={g?.name ?? '已有单品'} />
+                            <SmartImage image={getPrimaryImage(g?.images)} alt={g?.name ?? '已有单品'} />
                             <span className="combo-thumb-label">{g?.name ?? '查看单品'}</span>
                           </button>
                         );
@@ -502,7 +593,7 @@ export function WishlistView({
                                 className="combo-thumb-btn"
                                 onClick={() => onOpenGarment(gid)}
                               >
-                                <SmartImage image={g?.images[0]} alt={g?.name ?? '单品'} />
+                                <SmartImage image={getPrimaryImage(g?.images)} alt={g?.name ?? '单品'} />
                                 <span className="combo-thumb-label">{g?.name ?? '单品'}</span>
                               </button>
                             );
@@ -534,7 +625,10 @@ export function WishlistView({
               <div className="detail-kv-grid">
                 <div className="detail-kv">
                   <span className="detail-kv-k">分类</span>
-                  <span className="detail-kv-v">{getCategoryLabel(item.category)}</span>
+                  <span className="detail-kv-v">
+                    {getCategoryLabel(item.category)}
+                    {item.subcategory ? ` · ${getSubcategoryLabel(item.subcategory)}` : ''}
+                  </span>
                 </div>
                 <div className="detail-kv">
                   <span className="detail-kv-k">颜色</span>
@@ -561,6 +655,14 @@ export function WishlistView({
                     <span className="detail-kv-v tabular">{formatPrice(item.price)}</span>
                   </div>
                 ) : null}
+                {item.temperatureRange && (item.temperatureRange.minC !== undefined || item.temperatureRange.maxC !== undefined) ? (
+                  <div className="detail-kv">
+                    <span className="detail-kv-k">适穿温度</span>
+                    <span className="detail-kv-v tabular">
+                      {item.temperatureRange.minC ?? '不限'}°C ～ {item.temperatureRange.maxC ?? '不限'}°C
+                    </span>
+                  </div>
+                ) : null}
                 {item.material ? (
                   <div className="detail-kv">
                     <span className="detail-kv-k">材质</span>
@@ -568,6 +670,11 @@ export function WishlistView({
                   </div>
                 ) : null}
               </div>
+              {item.notes ? (
+                <p style={{ margin: 0, fontSize: 13, color: 'var(--color-ink-secondary)', lineHeight: 1.55, whiteSpace: 'pre-wrap' }}>
+                  {item.notes}
+                </p>
+              ) : null}
             </section>
 
             {item.status !== 'purchased' && item.status !== 'archived' ? (

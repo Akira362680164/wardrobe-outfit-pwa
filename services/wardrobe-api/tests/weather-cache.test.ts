@@ -67,4 +67,58 @@ describe("PostgreSQL weather cache policy", () => {
     expect(calls).toBe(1);
     expect(result.data).toEqual(payload);
   });
+
+  it("refreshes legacy v7 rows single-flight when expectedSourceVersion is v1 and falls back to stale on transient error", async () => {
+    const repo = new MemoryRepository();
+    let calls = 0;
+    const now = new Date("2026-07-14T12:10:00.000Z");
+    repo.row = {
+      payload, // no sourceVersion: "v1"
+      providerUpdatedAt: new Date("2026-07-14T12:00:00.000Z"),
+      fetchedAt: new Date("2026-07-14T12:00:00.000Z"),
+      expiresAt: new Date("2026-07-14T12:20:00.000Z"),
+      staleUntil: new Date("2026-07-14T14:00:00.000Z"),
+      sources: ["QWeather"],
+      license: ["QWeather Developers License"],
+      targetLocalDate: "2026-07-14",
+    };
+    const service = new WeatherCacheService(repo, () => now);
+    const stale = await service.get(WEATHER_CACHE_KEY, "Asia/Shanghai", async () => {
+      calls += 1;
+      throw new QWeatherProviderError("upstream_unavailable");
+    }, { expectedSourceVersion: "v1" });
+    expect(stale.freshness).toBe("stale");
+    expect(calls).toBe(1);
+
+    repo.negative = null;
+    const v1Payload = { ...payload, providerTimestampUnknown: true as const, sourceVersion: "v1" as const };
+    const refreshed = await service.get(WEATHER_CACHE_KEY, "Asia/Shanghai", async () => {
+      calls += 1;
+      return { data: v1Payload, updatedAt: "1970-01-01T00:00:00.000Z", sources: ["QWeather"], license: [] };
+    }, { expectedSourceVersion: "v1" });
+    expect(refreshed.freshness).toBe("fresh");
+    expect(refreshed.data).toEqual(v1Payload);
+    expect(calls).toBe(2);
+
+    // Subsequent read hits fresh v1 row with zero extra upstream calls.
+    const cached = await service.get(WEATHER_CACHE_KEY, "Asia/Shanghai", async () => {
+      calls += 1;
+      throw new Error("must not call");
+    }, { expectedSourceVersion: "v1" });
+    expect(cached.freshness).toBe("fresh");
+    expect(calls).toBe(2);
+  });
+
+  it("negatively caches auth/schema errors on now and daily endpoints as well as hourly", async () => {
+    for (const endpoint of ["now", "daily", "hourly"] as const) {
+      const repo = new MemoryRepository();
+      const now = new Date("2026-07-14T12:00:00.000Z");
+      const service = new WeatherCacheService(repo, () => now);
+      await expect(service.get({ ...WEATHER_CACHE_KEY, endpoint }, "Asia/Shanghai", async () => {
+        throw new QWeatherProviderError("auth_failed");
+      }, { expectedSourceVersion: "v1" })).rejects.toMatchObject({ code: "weather_unavailable", causeCode: "auth_failed" });
+      expect(repo.negative?.code).toBe("auth_failed");
+      expect(repo.negative?.retryAt.toISOString()).toBe("2026-07-14T12:05:00.000Z");
+    }
+  });
 });

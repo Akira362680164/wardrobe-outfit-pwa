@@ -33,36 +33,60 @@ function canonical(value: unknown): string {
 
 export class UiIdReuseError extends Error {}
 
-export async function authorizeInTransaction(tx: Transaction, identity: Identity, write: boolean) {
+export async function authorizeInTransaction(
+  tx: Transaction,
+  identity: Identity,
+  write: boolean,
+  options: { approvedOwnersOnly?: boolean; requireImages?: boolean } = {},
+) {
   const q = tx.select({ scopes: personalAgentGrants.scopes })
     .from(personalAgentGrants).innerJoin(users, eq(users.id, personalAgentGrants.userId))
-    .where(and(eq(personalAgentGrants.id, identity.id), eq(users.id, identity.userId),
-      isNull(personalAgentGrants.revokedAt), isNull(users.disabledAt))).limit(1);
+    .where(and(
+      eq(personalAgentGrants.id, identity.id),
+      eq(users.id, identity.userId),
+      isNull(personalAgentGrants.revokedAt),
+      isNull(users.disabledAt),
+      options.approvedOwnersOnly ? and(eq(personalAgentGrants.client, "personal"), sql`${users.agentOwnerKey} is not null`) : undefined,
+    )).limit(1);
   // Lock both account and grant while committing a write, including a replay.
   const [owner] = await (write ? q.for("share") : q);
   if (!owner) throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
   if (!owner.scopes.includes("wardrobe:read") || (write && !owner.scopes.includes("wardrobe:write"))) {
     throw new WorkspaceApiError(403, "auth", "此授权缺少所需权限");
   }
+  if (options.requireImages && !owner.scopes.includes("images:read")) {
+    throw new WorkspaceApiError(403, "auth", "没有图片访问权限");
+  }
   return owner.scopes;
+}
+
+function receiptContainsImage(result: unknown): boolean {
+  if (!result || typeof result !== "object") return false;
+  const item = (result as { item?: unknown }).item;
+  if (!item || typeof item !== "object") return false;
+  const rec = item as { images?: unknown; coverImage?: unknown };
+  if (Array.isArray(rec.images) && rec.images.length > 0) return true;
+  if (rec.coverImage && typeof rec.coverImage === "object") return true;
+  return false;
 }
 
 export async function runUiMutation(
   db: Database, identity: Identity, action: string, args: Record<string, unknown>, clientId: string,
   apply: (tx: Transaction, scopes: string[], stepId: (step: string) => string) => Promise<unknown>,
   requireImages=false,
+  options: { approvedOwnersOnly?: boolean } = {},
 ) {
   const id = derivedUuid(["wardrobe-ui-v1", "receipt", identity.id, clientId]);
   const key = { grantId: identity.id, clientMutationId: id };
   const requestHash = digest(canonical({ action, args }));
   return db.transaction(async tx => {
-    const scopes = await authorizeInTransaction(tx, identity, true);
-    if(requireImages&&!scopes.includes("images:read"))throw new WorkspaceApiError(403,"auth","没有图片访问权限");
-    // Concurrent inserts for the same unique key block until the winner commits
-    // or rolls back. READ COMMITTED lets the following SELECT see that winner.
+    const scopes = await authorizeInTransaction(tx, identity, true, { approvedOwnersOnly: options.approvedOwnersOnly, requireImages });
+    // Serialize identical receipt attempts across both unique indexes
+    // ((grant_id, client_mutation_id) and mutation_id) before INSERT.
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtext(${"wardrobe-ui-receipt:" + identity.id + ":" + clientId}))`);
     const inserted = await tx.insert(personalAgentMutations)
       .values({ ...key, mutationId: derivedUuid(["wardrobe-ui-v1","storage",identity.id,clientId]), requestHash })
-      .onConflictDoNothing({ target:[personalAgentMutations.grantId, personalAgentMutations.clientMutationId] })
+      .onConflictDoNothing()
       .returning({ id: personalAgentMutations.id });
     const predicate = and(eq(personalAgentMutations.grantId, key.grantId), eq(personalAgentMutations.clientMutationId, id));
     if (!inserted.length) {
@@ -70,6 +94,9 @@ export async function runUiMutation(
         .from(personalAgentMutations).where(predicate);
       if (!receipt || receipt.hash !== requestHash) throw new UiIdReuseError("同一个操作编号已用于不同内容");
       if (receipt.result == null) throw new WorkspaceApiError(409,"mutation_in_progress","操作尚未完成，请稍后重试",true);
+      if (receiptContainsImage(receipt.result) && !scopes.includes("images:read")) {
+        throw new WorkspaceApiError(403, "auth", "没有图片访问权限");
+      }
       return receipt.result;
     }
     // A UI gesture can read multiple plans before choosing a domain command.

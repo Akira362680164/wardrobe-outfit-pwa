@@ -42,7 +42,7 @@ function MeterBar({meter}:{meter:ReturnType<typeof airQualityMeter>}){
   <i style={{left:Math.max(2,Math.min(98,meter.position??0))+'%'}}/>
  </div>;
 }
-function SolarCard({detail,date,futureDay}:{detail:WeatherDetail|undefined;date:string;futureDay:boolean}){
+function SolarCard({detail,date,futureDay,onDisconnected}:{detail:WeatherDetail|undefined;date:string;futureDay:boolean;onDisconnected?:()=>void}){
  const sunrise=detail?.daily?.sunrise,sunset=detail?.daily?.sunset,timezone=detail?.timezone;
  const [now,setNow]=useState(()=>Date.now());
  useEffect(()=>{const id=setInterval(()=>setNow(Date.now()),30_000);return ()=>clearInterval(id);},[]);
@@ -53,9 +53,11 @@ function SolarCard({detail,date,futureDay}:{detail:WeatherDetail|undefined;date:
  // falls back to today's clock time, flagged 约/推算.
  const adjKind=preliminary?.phase==='night'?(preliminary.rightApprox?'next':preliminary.leftApprox?'prev':null):null;
  const adjDate=adjKind?shiftDateKey(date,adjKind==='next'?1:-1):null;
- const adj=useQuery({queryKey:['today',adjDate,'weather-detail'],enabled:!!adjDate&&!!detail?.locationId,staleTime:60_000,retry:false,queryFn:async()=>{
-  const dto=await dataSource.getToday({date:adjDate!,includeWeatherDetail:true});
-  if(dto.date!==adjDate)throw new Error('天气日期与请求不一致');return dto;
+ const adj=useQuery({queryKey:['today',adjDate,'weather-detail',detail?.locationId??null,timezone??null],enabled:!!adjDate&&!!detail?.locationId,staleTime:60_000,retry:false,queryFn:async()=>{
+  try{
+    const dto=await dataSource.getToday({date:adjDate!,includeWeatherDetail:true});
+    if(dto.date!==adjDate)throw new Error('天气日期与请求不一致');return dto;
+  }catch(err){if(err instanceof Error&&'code' in err&&(err as {code?:string}).code==='not_connected')onDisconnected?.();throw err;}
  }});
  const neighbor=adjDate&&adj.data?.weatherDetail?.date===adjDate?adj.data.weatherDetail:undefined;
  // Do not use another city's adjacent date after a manual override or travel.
@@ -85,7 +87,7 @@ function SolarCard({detail,date,futureDay}:{detail:WeatherDetail|undefined;date:
   <small>{footer}</small>
  </div>;
 }
-function WeatherFacts({detail,date,futureDay,hour,aqi}:{detail:WeatherDetail|undefined;date:string;futureDay:boolean;hour?:WeatherHour;aqi?:WeatherAirQuality}){
+function WeatherFacts({detail,date,futureDay,hour,aqi,onDisconnected}:{detail:WeatherDetail|undefined;date:string;futureDay:boolean;hour?:WeatherHour;aqi?:WeatherAirQuality;onDisconnected?:()=>void}){
  const daily=detail?.daily,wind=formatWind(hour),humidity=hour&&num(hour.humidity,'%');
  const air=aqi&&airQualityMeter(aqi),uv=uvMeter(daily?.uvIndex);
  return <section className="wd-facts" aria-label="详细天气">
@@ -99,22 +101,28 @@ function WeatherFacts({detail,date,futureDay,hour,aqi}:{detail:WeatherDetail|und
   </div>
   <div className="wd-fact"><span>{wind?.label??'预计风速'}</span><strong className="tabular">{wind?.value??'暂无数据'}</strong>{hour&&<small>当地 {hourLabel(hour)} 预报</small>}</div>
   <div className="wd-fact"><span>预计相对湿度</span><strong className="tabular">{humidity??'暂无数据'}</strong>{hour&&<small>当地 {hourLabel(hour)} 预报</small>}</div>
-  <SolarCard detail={detail} date={date} futureDay={futureDay}/>
+  <SolarCard detail={detail} date={date} futureDay={futureDay} onDisconnected={onDisconnected}/>
  </section>;
 }
-export function WeatherDetailSheet({today,cards,selected,onSelect,onClose}:{today:TodayView;cards:WeatherForecast[];selected:number;onSelect:(i:number)=>void;onClose:()=>void}){
+export function WeatherDetailSheet({today,cards,selected,onSelect,onClose,onDisconnected}:{today:TodayView;cards:WeatherForecast[];selected:number;onSelect:(i:number)=>void;onClose:()=>void;onDisconnected?:()=>void}){
  const base=cards[selected];const date=base.date;
- const query=useQuery({queryKey:['today',date,'weather-detail'],enabled:!!date,staleTime:60_000,queryFn:async()=>{
-  const dto=await dataSource.getToday({date,includeWeatherDetail:true});
-  if(dto.date!==date)throw new Error('天气日期与请求不一致');return dto;
+ const settings=today.weatherLocationSettings as {homeRevision?:number;overrideRevision?:number;dateOverrides?:Array<{date?:string;revision?:number}>}|undefined;
+ const dateOverrideRev=settings?.dateOverrides?.find(entry=>entry.date===date)?.revision??0;
+ const locationRevKey=`${settings?.homeRevision??0}:${settings?.overrideRevision??0}:${dateOverrideRev}`;
+ const query=useQuery({queryKey:['today',date,'weather-detail',base.locationId??null,locationRevKey],enabled:!!date,staleTime:60_000,queryFn:async()=>{
+  try{
+    const dto=await dataSource.getToday({date,includeWeatherDetail:true});
+    if(dto.date!==date)throw new Error('天气日期与请求不一致');return dto;
+  }catch(err){if(err instanceof Error&&'code' in err&&(err as {code?:string}).code==='not_connected')onDisconnected?.();throw err;}
  }});
  const detail=query.data?.weatherDetail?.date===date?query.data.weatherDetail:undefined;
- const exact=query.data?.forecast?.date===date?query.data.forecast:undefined;
+ const rawExact=query.data?.forecast?.date===date?query.data.forecast:undefined;
+ const exact=rawExact&&(!base.locationId||!rawExact.locationId||rawExact.locationId===base.locationId)?rawExact:undefined;
  const selectedForecast=exact??base;
- const sameCity=!!detail&&detail.city===selectedForecast.city&&(!selectedForecast.locationId||detail.locationId===selectedForecast.locationId);
+ const sameCity=!!detail&&detail.date===date&&detail.city===selectedForecast.city&&(!selectedForecast.locationId||detail.locationId===selectedForecast.locationId);
  const verifiedDetail=sameCity?detail:undefined;
  const todayDetail=selected===0&&date===today.date;
- const aqi=base.city===selectedForecast.city&&base.locationId===selectedForecast.locationId?matchedAirQuality(verifiedDetail,selectedForecast,today.date):undefined;
+ const aqi=matchedAirQuality(verifiedDetail,selectedForecast,today.date);
  const air=aqi&&airQualityMeter(aqi);
  const fresh=matchingCurrentWeather(query.data,date,selectedForecast.city,today.date);
  const cached=matchingCurrentWeather(today,date,selectedForecast.city,today.date);
@@ -165,7 +173,7 @@ export function WeatherDetailSheet({today,cards,selected,onSelect,onClose}:{toda
      <div className="row-between"><strong className="section-title">温度与降水趋势</strong><span className="muted-note">点击选择时段</span></div>
      <WeatherTrend hours={hours} index={index} onSelect={i=>pick(i,true)}/>
    </>}
-   {!query.isLoading&&!query.isError&&<WeatherFacts detail={verifiedDetail} date={date} futureDay={!todayDetail} hour={hours[index]} aqi={aqi}/>}
+   {!query.isLoading&&!query.isError&&<WeatherFacts detail={verifiedDetail} date={date} futureDay={!todayDetail} hour={hours[index]} aqi={aqi} onDisconnected={onDisconnected}/>}
    <WeatherAttributionDetails entries={uvSource}/>
    </div>
   </div>

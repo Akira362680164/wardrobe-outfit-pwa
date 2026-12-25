@@ -5,6 +5,7 @@ import {
   buildWishlistPatch,
   garmentToDraft,
   validateAttributeDraft,
+  validateAttributeField,
   wishlistToDraft,
 } from '../contract';
 import { createMockSource } from './mockSource';
@@ -197,4 +198,68 @@ describe('garment review authority',()=>{
   const complete=await source.updateGarment({id:item.id,expectedRevision:partial.item.revision,clientMutationId:'complete-review-fixture',patch:{reviewIssues:issues.map((i,n)=>({...i,status:n===0?'confirmed':'skipped'})),needsReview:false,material:null}});
   expect(complete.item.needsReview).toBe(false);expect(complete.item.material).toBeUndefined();
  });
+});
+
+describe('stage 2 P1 contract alignment', () => {
+  it('returns standard scopes, rejects worn remove/adopt with precondition_failed, and isolates future weather', async () => {
+    const source = createMockSource({ minDelayMs: 0, maxDelayMs: 0 });
+    const status = await source.getConnectionStatus();
+    expect(status.scopes).toEqual(['wardrobe:read', 'wardrobe:write', 'images:read']);
+
+    const today = await source.getToday();
+    expect(today.forecastDays).toHaveLength(3);
+    const future = await source.getToday({ date: '2099-01-01', includeWeatherDetail: true });
+    expect(future.weather).toBeNull();
+    expect(future.weatherDetail?.availabilityReason).toBe('forecast_out_of_range');
+
+    const g40 = await source.getGarment({ id: 'g-40' });
+    expect(g40.subcategory).toBe('scarf_shawl');
+
+    const wornRes = await source.markWorn({
+      date: today.date,
+      garmentIds: ['g-01'],
+      clientMutationId: 'stage2-worn-1',
+    });
+    await expect(
+      source.removePlan({
+        planId: wornRes.plan.id,
+        expectedRevision: wornRes.plan.revision,
+        clientMutationId: 'stage2-rm-worn',
+      }),
+    ).rejects.toMatchObject({ code: 'precondition_failed' });
+    await expect(
+      source.adoptRecommendation({
+        date: today.date,
+        title: 'override',
+        itemIds: ['g-02'],
+        clientMutationId: 'stage2-adopt-worn',
+      }),
+    ).rejects.toMatchObject({ code: 'precondition_failed' });
+  });
+
+  it('validates single review fields independently and enforces aligned limits and accent colors', async () => {
+    const source = createMockSource({ minDelayMs: 0, maxDelayMs: 0 });
+    const g = await source.getGarment({ id: 'g-01' });
+    const draft = garmentToDraft(g);
+    expect(
+      validateAttributeField(
+        { ...draft, name: 'x'.repeat(201), material: 'm'.repeat(301), notes: 'n'.repeat(4001) },
+        'colors',
+      ),
+    ).toBeNull();
+    expect(
+      validateAttributeDraft({
+        ...draft,
+        name: 'x'.repeat(200),
+        material: 'm'.repeat(300),
+        notes: 'n'.repeat(4000),
+        minC: '-100',
+        maxC: '100',
+      }),
+    ).toBeNull();
+    expect(
+      validateAttributeDraft({ ...draft, colors: { mode: 'main_with_accent', primary: '黑', accents: [] } }),
+    ).toBe('主色+辅色模式请至少选择 1 个辅色');
+    expect(validateAttributeDraft({ ...draft, minC: '-101' })).toContain('-100°C');
+  });
 });

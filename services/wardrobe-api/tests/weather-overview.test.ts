@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { RecommendationEngineInputV2Schema } from "@wardrobe/cloud-contracts";
 import { WeatherOverviewService } from "../src/weather/overview-service.js";
+import { UNKNOWN_PROVIDER_TIMESTAMP_SENTINEL } from "../src/weather/qweather-provider.js";
 
 const context = { targetDate: "2026-07-14", targetTimezone: "Asia/Shanghai", contextResolvedAt: "2026-07-14T12:00:00.000Z", contextMode: "forecast" as const, resolvedLocation: { locationId: "101020100", displayName: "上海", timezone: "Asia/Shanghai" }, locationSource: "home_city" as const };
 const meta = { freshness: "fresh" as const, updatedAt: "2026-07-14T11:55:00.000Z", fetchedAt: "2026-07-14T12:00:00.000Z", expiresAt: "2026-07-14T13:00:00.000Z", staleUntil: "2026-07-14T18:00:00.000Z", sources: ["QWeather"], license: ["QWeather Developers License"] };
@@ -122,5 +124,71 @@ describe("WeatherOverview evidence aggregation", () => {
     for (const field of ["currentTemperatureC", "currentFeelsLikeC", "weatherCode", "dayWeatherCode", "nightWeatherCode"]) {
       expect(result.weatherEvidence).not.toHaveProperty(field);
     }
+  });
+
+  it("keeps valid all-v1 forecasts available without leaking 1970 sentinel or masquerading fetchedAt as providerUpdatedAt", async () => {
+    const data: Record<string, unknown> = {
+      now: { observedAt: "2026-07-14T11:54:00.000Z", providerTimestampUnknown: true, sourceVersion: "v1", temperatureC: 28, feelsLikeC: 30, weatherCode: "101", weatherText: "多云", windScale: "3" },
+      hourly: [{ time: "2026-07-14T13:00:00.000Z", providerTimestampUnknown: true, sourceVersion: "v1", temperatureC: 27, weatherCode: "305", weatherText: "小雨", rainProbability: 40 }],
+      daily: [{ date: "2026-07-14", providerTimestampUnknown: true, sourceVersion: "v1", temperatureMinC: 24, temperatureMaxC: 31, dayWeatherCode: "101", dayWeatherText: "多云", nightWeatherCode: "305", nightWeatherText: "小雨" }],
+    };
+    const fetchedLater = "2026-07-14T12:00:05.000Z";
+    const service = new WeatherOverviewService({
+      resolver: { resolve: async () => context },
+      cache: { get: async (key: any) => ({ ...meta, updatedAt: UNKNOWN_PROVIDER_TIMESTAMP_SENTINEL, fetchedAt: fetchedLater, data: data[key.endpoint] }) },
+      provider: {} as any,
+      clock: () => new Date("2026-07-14T12:00:00.000Z"),
+    });
+    const result = await service.get("user", "2026-07-14");
+    expect(result).toMatchObject({
+      contextMode: "forecast",
+      availabilityReason: "available",
+      contextResolvedAt: fetchedLater,
+      weatherEvidence: {
+        weatherSource: "forecast",
+        weatherConfidence: 1,
+        weatherUpdatedAt: fetchedLater,
+        weatherTimestampSource: "fetched",
+        currentTemperatureC: 28,
+        temperatureMinC: 24,
+        temperatureMaxC: 31,
+      },
+    });
+    expect(result.endpointFreshness.map((e) => e.endpoint)).toEqual(["daily", "hourly", "now"]);
+    for (const entry of result.endpointFreshness) {
+      expect(entry).not.toHaveProperty("providerUpdatedAt");
+      expect(entry.fetchedAt).toBe(fetchedLater);
+    }
+    expect(JSON.stringify(result)).not.toContain("1970-01-01");
+
+    // Must satisfy RecommendationEngineInputV2Schema even when fetch clock advanced past initial contextResolvedAt.
+    expect(() => RecommendationEngineInputV2Schema.parse({
+      requestId: "10000000-0000-4000-8000-000000000001",
+      userId: "10000000-0000-4000-8000-000000000002",
+      ruleVersion: "wardora-rules-1a",
+      asOfDate: "2026-07-14",
+      resolvedContext: {
+        targetDate: "2026-07-14",
+        targetTimezone: result.targetTimezone,
+        contextResolvedAt: result.contextResolvedAt,
+        contextMode: result.contextMode,
+        resolvedLocation: result.resolvedLocation,
+        locationSource: result.locationSource,
+      },
+      dateContextInput: {
+        date: "2026-07-14",
+        weekday: 2,
+        dayType: "workday",
+        timezone: result.targetTimezone,
+        weatherEvidence: result.weatherEvidence,
+        userProfile: { stylePreferences: [] },
+      },
+      garments: [],
+      savedOutfits: [],
+      wearHistory: [],
+      feedback: [],
+      anchorGarmentIds: [],
+      pawCandidateEvaluatorEnabled: false,
+    })).not.toThrow();
   });
 });

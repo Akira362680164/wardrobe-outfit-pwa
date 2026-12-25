@@ -12,11 +12,11 @@ import {
 import { getPostgresPool } from "../db/client.js";
 import { RecommendationContextResolver } from "../recommendations/context-resolver.js";
 import { PostgresWeatherCacheRepository } from "./cache-repository.js";
-import { WeatherCacheService, type WeatherCacheResult } from "./cache-service.js";
-import { createQWeatherProviderFromEnv, type QWeatherProviderLike } from "./qweather-provider.js";
+import { WeatherCacheService, type WeatherCacheGetOptions, type WeatherCacheResult } from "./cache-service.js";
+import { createQWeatherProviderFromEnv, UNKNOWN_PROVIDER_TIMESTAMP_SENTINEL, type QWeatherProviderLike } from "./qweather-provider.js";
 
 interface ContextResolverLike { resolve(userId: string, targetDate: string): Promise<ResolvedRecommendationContext> }
-interface CacheLike { get(key: WeatherCacheKey, targetTimezone: string, loader: () => Promise<any>): Promise<WeatherCacheResult<any>> }
+interface CacheLike { get(key: WeatherCacheKey, targetTimezone: string, loader: () => Promise<any>, options?: WeatherCacheGetOptions): Promise<WeatherCacheResult<any>> }
 
 export interface DailyForecastEvidence {
   availabilityReason: WeatherOverview["availabilityReason"];
@@ -39,7 +39,7 @@ export interface ResolvedOverviewWithForecast {
   dailyForecast: DailyForecastEvidence;
   currentObservation?:{
     now:NormalizedWeatherNow;
-    providerUpdatedAt:string;
+    providerUpdatedAt?:string;
     fetchedAt:string;
     stale:boolean;
     attribution?:WeatherOverview["attribution"];
@@ -68,6 +68,31 @@ export class WeatherOverviewService {
     return (await this.getResolvedWithForecast(context)).overview;
   }
 
+  private loadNow(context: ResolvedRecommendationContext) {
+    const location = context.resolvedLocation!;
+    const key = { provider: "qweather" as const, locationId: location.locationId, endpoint: "now" as const, lang: "zh" as const, unit: "m" as const };
+    if (this.provider.getCurrent) {
+      return this.cache.get(key, context.targetTimezone, () => this.provider.getCurrent!(location, "zh"), { expectedSourceVersion: "v1" });
+    }
+    return this.cache.get(key, context.targetTimezone, () => this.provider.getNow(location.locationId, "zh", "m"));
+  }
+  private loadDaily(context: ResolvedRecommendationContext) {
+    const location = context.resolvedLocation!;
+    const key = { provider: "qweather" as const, locationId: location.locationId, endpoint: "daily" as const, lang: "zh" as const, unit: "m" as const };
+    if (this.provider.getDailyV1) {
+      return this.cache.get(key, context.targetTimezone, () => this.provider.getDailyV1!(location, "zh"), { expectedSourceVersion: "v1" });
+    }
+    return this.cache.get(key, context.targetTimezone, () => this.provider.getDaily(location.locationId, "zh", "m"));
+  }
+  private loadHourly(context: ResolvedRecommendationContext) {
+    const location = context.resolvedLocation!;
+    const key = { provider: "qweather" as const, locationId: location.locationId, endpoint: "hourly" as const, lang: "zh" as const, unit: "m" as const };
+    if (this.provider.getHourlyDetailed) {
+      return this.cache.get(key, context.targetTimezone, () => this.provider.getHourlyDetailed!(location, "zh", "m"), { expectedSourceVersion: "v1" });
+    }
+    return this.cache.get(key, context.targetTimezone, () => this.provider.getHourly(location.locationId, "zh", "m"));
+  }
+
   /** Additional home-screen cards use the daily endpoint only. The shared
    * cache/single-flight means multiple dates for the same city reuse its
    * seven-day payload, while distinct cities never share a cache key. */
@@ -76,17 +101,9 @@ export class WeatherOverviewService {
     const offset=daysBetween(localDate(this.clock(),context.targetTimezone),context.targetDate);
     if(offset<0||offset>6)return {availabilityReason:"forecast_out_of_range"};
     try{
-      const locationId=context.resolvedLocation!.locationId;
-      const result=await this.cache.get({provider:"qweather",locationId,endpoint:"daily",lang:"zh",unit:"m"},context.targetTimezone,
-        ()=>this.provider.getDaily(locationId,"zh","m"));
+      const result=await this.loadDaily(context);
       return dailyEvidence(context.targetDate,result);
     }catch{return {availabilityReason:"provider_unavailable"};}
-  }
-
-  private loadHourly(context:ResolvedRecommendationContext){
-    const location=context.resolvedLocation!;
-    return this.cache.get({provider:"qweather",locationId:location.locationId,endpoint:"hourly",lang:"zh",unit:"m"},context.targetTimezone,
-      ()=>this.provider.getHourlyDetailed?this.provider.getHourlyDetailed(location,"zh","m"):this.provider.getHourly(location.locationId,"zh","m"));
   }
   /** Real date-matched predictions only. A city cache is shared by all
    * requested dates and by the existing recommendation overview. */
@@ -111,20 +128,18 @@ export class WeatherOverviewService {
     const targetDate = context.targetDate;
     if (context.contextMode === "locationless") return {overview:WeatherOverviewSchema.parse({
       targetDate, contextMode: "locationless", targetTimezone: "Asia/Shanghai", contextResolvedAt: context.contextResolvedAt,
-      weatherEvidence: { weatherSource: "layering_default", weatherConfidence: 0, weatherUpdatedAt: context.contextResolvedAt, summary: "未设置城市，采用通用分层推荐" },
+      weatherEvidence: { weatherSource: "layering_default", weatherConfidence: 0, weatherUpdatedAt: context.contextResolvedAt, weatherTimestampSource: "context_resolved", summary: "未设置城市，采用通用分层推荐" },
       endpointFreshness: [], availabilityReason: "locationless",
     }),dailyForecast:{availabilityReason:"locationless"}};
     const today = localDate(this.clock(), context.targetTimezone);
     const offset = daysBetween(today, targetDate);
     if (offset < 0 || offset > 6) return {overview:fallback(context, "forecast_out_of_range"),dailyForecast:{availabilityReason:"forecast_out_of_range"}};
-    const locationId = context.resolvedLocation!.locationId;
     const endpoints: WeatherEndpoint[] = offset === 0 ? (suppressNow?["hourly","daily"]:["now", "hourly", "daily"]) : offset === 1 ? ["hourly", "daily"] : ["daily"];
     const results = new Map<WeatherEndpoint, WeatherCacheResult<any>>();
     await Promise.all(endpoints.map(async (endpoint) => {
       try {
-        const key = { provider: "qweather" as const, locationId, endpoint, lang: "zh" as const, unit: "m" as const };
-        const loader = endpoint === "now" ? () => this.provider.getNow(locationId, "zh", "m") : endpoint === "hourly" ? () => this.provider.getHourly(locationId, "zh", "m") : () => this.provider.getDaily(locationId, "zh", "m");
-        results.set(endpoint, endpoint==="hourly"?await this.loadHourly(context):await this.cache.get(key, context.targetTimezone, loader));
+        const result = endpoint === "now" ? await this.loadNow(context) : endpoint === "hourly" ? await this.loadHourly(context) : await this.loadDaily(context);
+        results.set(endpoint, result);
       } catch { /* endpoint unavailability is represented by the aggregate fallback below */ }
     }));
     const dailyForecast=dailyEvidence(targetDate,results.get("daily"));
@@ -143,12 +158,15 @@ export class WeatherOverviewService {
     ];
     const windValues = [windLevel(now?.windScale), ...hours.map((hour) => windLevel(hour.windScale))].filter((value): value is number => value !== undefined);
     const used = [...results.entries()];
-    // Legacy recommendation contract requires a real model timestamp.
-    // If v1 hourly is the only evidence, preserve it for the separate
-    // detail API but mark the old aggregate unavailable instead of making
-    // a context/receipt timestamp look like the model's update.
-    const providerUpdatedAt=latestUpdatedAt(used);
-    if(!providerUpdatedAt)return {overview:fallback(context,"insufficient_evidence",used),dailyForecast};
+    // Weather v1 omits model publication timestamps. Keep real providerUpdatedAt
+    // when available; otherwise fall back to fetchedAt with explicit timestamp
+    // provenance so valid v1 forecasts remain available for recommendations.
+    const knownProviderUpdatedAt = latestKnownProviderUpdatedAt(used);
+    const latestFetched = latestFetchedAt(used);
+    const weatherUpdatedAt = knownProviderUpdatedAt ?? latestFetched;
+    if (!weatherUpdatedAt) return { overview: fallback(context, "insufficient_evidence", used), dailyForecast };
+    const weatherTimestampSource = knownProviderUpdatedAt ? "provider_updated" as const : "fetched" as const;
+    const effectiveContextResolvedAt = Date.parse(weatherUpdatedAt) > Date.parse(context.contextResolvedAt) ? weatherUpdatedAt : context.contextResolvedAt;
     const participatingEndpoints: WeatherEndpoint[] = [];
     if (daily) participatingEndpoints.push("daily");
     if (now) participatingEndpoints.push("now");
@@ -156,10 +174,11 @@ export class WeatherOverviewService {
     const attribution = attributionOf(used);
     const overview=WeatherOverviewSchema.parse({
       targetDate, contextMode: "forecast", resolvedLocation: context.resolvedLocation, locationSource: context.locationSource,
-      targetTimezone: context.targetTimezone, contextResolvedAt: context.contextResolvedAt,
+      targetTimezone: context.targetTimezone, contextResolvedAt: effectiveContextResolvedAt,
       weatherEvidence: {
         weatherSource: "forecast", weatherConfidence: participatingEndpoints.some((endpoint) => results.get(endpoint)?.freshness === "stale") ? 0.7 : 1,
-        weatherUpdatedAt: providerUpdatedAt,
+        weatherUpdatedAt,
+        weatherTimestampSource,
         ...(daily ? { temperatureMinC: daily.temperatureMinC, temperatureMaxC: daily.temperatureMaxC } : {}),
         ...(now ? { currentTemperatureC: now.temperatureC } : {}),
         ...(now?.feelsLikeC === undefined ? {} : { feelsLikeMinC: now.feelsLikeC, feelsLikeMaxC: now.feelsLikeC }),
@@ -173,7 +192,7 @@ export class WeatherOverviewService {
       endpointFreshness: endpointEvidence(used), availabilityReason: "available", ...(attribution ? { attribution } : {}),
     });
     const current=results.get("now");
-    return {overview,dailyForecast,...(now&&current?{currentObservation:{now,providerUpdatedAt:current.updatedAt,fetchedAt:current.fetchedAt,
+    return {overview,dailyForecast,...(now&&current?{currentObservation:{now,...(hasKnownProviderTimestamp(current)?{providerUpdatedAt:current.updatedAt}:{}),fetchedAt:current.fetchedAt,
       stale:current.freshness==="stale",attribution:attributionOf([["now",current]])}}:{})};
   }
 }
@@ -182,7 +201,8 @@ function dailyEvidence(date:string,result?:WeatherCacheResult<NormalizedWeatherD
   if(!result)return {availabilityReason:"provider_unavailable"};
   const day=result.data.find(value=>value.date===date);
   const attribution=attributionOf([["daily",result]]);
-  return {availabilityReason:day?"available":"insufficient_evidence",...(day?{day}:{}),providerUpdatedAt:result.updatedAt,
+  return {availabilityReason:day?"available":"insufficient_evidence",...(day?{day}:{}),
+    ...(hasKnownProviderTimestamp(result)?{providerUpdatedAt:result.updatedAt}:{}),
     fetchedAt:result.fetchedAt,stale:result.freshness==="stale",...(attribution?{attribution}:{})};
 }
 
@@ -191,18 +211,37 @@ function fallback(context: ResolvedRecommendationContext, availabilityReason: "f
   return WeatherOverviewSchema.parse({
     targetDate: context.targetDate, contextMode: "weather_fallback", resolvedLocation: context.resolvedLocation, locationSource: context.locationSource,
     targetTimezone: context.targetTimezone, contextResolvedAt: context.contextResolvedAt,
-    weatherEvidence: { weatherSource: "layering_default", weatherConfidence: 0, weatherUpdatedAt: context.contextResolvedAt, summary: "天气暂不可用，采用通用分层推荐" },
+    weatherEvidence: { weatherSource: "layering_default", weatherConfidence: 0, weatherUpdatedAt: context.contextResolvedAt, weatherTimestampSource: "context_resolved", summary: "天气暂不可用，采用通用分层推荐" },
     endpointFreshness: endpointEvidence(results), availabilityReason, ...(attribution ? { attribution } : {}),
   });
 }
-function endpointEvidence(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) { return results.filter(([endpoint,value])=>endpoint!=="hourly"||hasKnownProviderTimestamp(value)).map(([endpoint, value]) => ({ endpoint, freshness: value.freshness, providerUpdatedAt: value.updatedAt, fetchedAt: value.fetchedAt, expiresAt: value.expiresAt, staleUntil: value.staleUntil })).sort((a, b) => a.endpoint.localeCompare(b.endpoint)); }
+function endpointEvidence(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) {
+  return results.map(([endpoint, value]) => ({
+    endpoint,
+    freshness: value.freshness,
+    ...(hasKnownProviderTimestamp(value) ? { providerUpdatedAt: value.updatedAt } : {}),
+    fetchedAt: value.fetchedAt,
+    expiresAt: value.expiresAt,
+    staleUntil: value.staleUntil,
+  })).sort((a, b) => a.endpoint.localeCompare(b.endpoint));
+}
 function attributionOf(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) {
   const sources = [...new Set(results.flatMap(([, value]) => value.sources))];
   const license = [...new Set(results.flatMap(([, value]) => value.license))];
   return results.length ? { label: "天气服务由 QWeather 提供" as const, url: "https://www.qweather.com" as const, sources, license } : undefined;
 }
-function hasKnownProviderTimestamp(value:WeatherCacheResult<any>){return !Array.isArray(value.data)||!value.data.some((hour:any)=>hour.providerTimestampUnknown===true);}
-function latestUpdatedAt(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) { return results.filter(([endpoint,value])=>endpoint!=="hourly"||hasKnownProviderTimestamp(value)).map(([, value]) => value.updatedAt).sort().at(-1)!; }
+function hasKnownProviderTimestamp(value: WeatherCacheResult<any>) {
+  const ms = Date.parse(value.updatedAt);
+  if (!Number.isFinite(ms) || ms <= 0 || value.updatedAt === UNKNOWN_PROVIDER_TIMESTAMP_SENTINEL) return false;
+  if (Array.isArray(value.data)) return !value.data.some((item: any) => item?.providerTimestampUnknown === true);
+  return (value.data as any)?.providerTimestampUnknown !== true;
+}
+function latestKnownProviderUpdatedAt(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) {
+  return results.filter(([, value]) => hasKnownProviderTimestamp(value)).map(([, value]) => value.updatedAt).sort().at(-1);
+}
+function latestFetchedAt(results: Array<[WeatherEndpoint, WeatherCacheResult<any>]>) {
+  return results.map(([, value]) => value.fetchedAt).filter((value) => typeof value === "string" && Number.isFinite(Date.parse(value))).sort().at(-1);
+}
 function weatherSummary(now: NormalizedWeatherNow | undefined, hours: NormalizedWeatherHour[], daily: NormalizedWeatherDay | undefined) {
   const dailySummary = daily ? daily.dayWeatherText === daily.nightWeatherText ? daily.dayWeatherText : `${daily.dayWeatherText}转${daily.nightWeatherText}` : undefined;
   if (now) return dailySummary ? `${now.weatherText}，${dailySummary}` : now.weatherText;

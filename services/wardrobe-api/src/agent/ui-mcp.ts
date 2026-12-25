@@ -29,6 +29,7 @@ export function jsonSchema(s:z.ZodTypeAny):JsonSchema {
       else if(check.kind==="max")out.maxLength=check.value;
       else if(check.kind==="regex")out.pattern=check.regex.source;
       else if(check.kind==="uuid"||check.kind==="date")out.format=check.kind;
+      else if(check.kind==="datetime")out.format="date-time";
       else if(check.kind!=="trim")throw new Error("Unsupported MCP string constraint");
     }
     return out;
@@ -64,6 +65,7 @@ const descriptions:Record<string,string>={
   getSyncVersion:"Read the authoritative monotonic business syncVersion. Compare before and after a multi-call cache refresh; retry if changed.",
   getToday:"Read wardrobe plans, confirmed wear, next trip, QWeather city and actual daily forecast for the selected date (date is optional; Asia/Shanghai). The actual day also returns three independently city-resolved forecastDays (today/tomorrow/day after tomorrow); current temperatures are today only. Future cards may include real 07:00–19:00 hourly feelsLikeRange when all 13 points exist. Set includeWeatherDetail=true for exact local date hourly forecasts and actual daily details; missing fields are unknown. The optional detail independently returns local-standard AQI current for today or daily forecast for future dates where available. Never infer missing forecast data. Weather changes independently of business syncVersion; refresh getToday even if syncVersion stays unchanged. Includes weatherLocationSettings.dateOverrides with independent revisions for requested date and three authority dates, even when empty. Explicit date overrides take priority over travel, then the old temporary/home/default fallback.",
   searchWeatherLocations:"Search QWeather city choices by name. Use the returned locationId when the owner confirms a city.",
+  listWeatherOverrides:"List this owner's exact date weather location overrides within [startDate, endDate] (max 366 days, DB-only, paginated by cursor, no QWeather HTTP calls). Set includeCleared=true to include cleared tombstones; coordinates are never returned.",
   setWeatherLocation:"Set or clear this owner’s explicitly selected city for one exact YYYY-MM-DD date (kind=date_override and date required). Always use date_override for today alone, tomorrow alone, day after tomorrow, or a named date; read that date’s independent dateOverrides revision via getToday. Clearing locationId=null clears only that date and restores travel > old temporary > home/default. Use kind=temporary_override only if owner explicitly wants both today AND tomorrow (legacy range); home_city sets usual home. Use confirmed locationId or null and a stable unique UUID mutation ID; does not use GPS.",
   listGarments:"List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion and stats. Use optional filter.needsReview for the genuine outstanding review queue.",
   getGarment:"Read one garment DTO by its business UUID, including available entity-bound images, optional verified finished-garment measurements (cm), and actual reviewIssues (legacy unknown reason remains explicit).",
@@ -75,13 +77,15 @@ const descriptions:Record<string,string>={
   getPackingList:"Read one trip packing list by tripSlug UUID.",
   listWishlist:"Read wishlist items filtered by purchase status or assessment verdict.",
   getWishlistItem:"Read one wishlist item DTO by UUID.",
-  updateGarment:"Patch a garment with its current expectedRevision; use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
+  updateGarment:"Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, and aiStyleAdvice); use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
   deleteGarment:"Delete a garment at the requested expectedRevision. The same mutation ID replays the original receipt.",
   appendGarmentImage:"Append one verified original JPEG/PNG/WebP image (8 MiB max, standard base64) to an existing owned garment at its expectedRevision. makePrimary=true promotes the new image without deleting the previous primary or other images; false leaves current primary unchanged. Retry identical clientMutationId for the same action.",
-  createWishlistItem:"Save a new own wishlist item with verified category/colors/optional attributes and public product URL, optional owner-linked assessment and optional original image up to 8 MiB. Starts interested; setWishlistStatus purchased converts once without requiring a storage location. Same clientMutationId replays.",
-  upsertPackingList:"Create a private trip packing list (title/startDate/endDate; omit tripSlug/revision) or update an existing owner trip by tripSlug and expectedRevision. Items are incremental upserts; omit id for new item, existing id for edit. Omitted checked preserves prior check state. Explicit removeItemIds is the ONLY removal. Linked garmentId must be an owned UUID. No real travel booking.",
+  createWishlistItem:"Save a new own wishlist item with verified category/colors/optional attributes and public product URL, optional owner-linked assessment and optional original image up to 8 MiB (images:read required only when image is included). Starts interested; setWishlistStatus purchased converts once without requiring a storage location. Same clientMutationId replays.",
+  upsertPackingList:"Create a private trip packing list (title/startDate/endDate; omit tripSlug/revision) or update an existing owner trip by tripSlug and expectedRevision. Supports optional weatherLocation (omit to preserve, null to clear, confirmed QWeather object to set travel city). Items are incremental upserts; omit id for new item, existing id for edit. Omitted checked preserves prior check state. Explicit removeItemIds is the ONLY removal. Re-enables a tombstoned packing list. Linked garmentId must be an owned UUID. No real travel booking.",
+  deletePackingList:"Disable (tombstone) an existing packing list by tripSlug and expectedRevision without deleting the underlying trip-plans record or weatherLocation. Can be re-enabled later with upsertPackingList.",
+  updateImageProvenance:"Update or clear provenance metadata scoped to one exact owned (resource, entityId, assetId) binding at expectedRevision; requires images:read.",
   setDailyRecommendations:"Atomically save one primary and exactly two distinct backup outfits for a date, using verified owned garment UUIDs and optional saved outfitIds. Supply the complete set of existing planned {planId,expectedRevision} from getToday and replaceExisting=true only with authority to replace old unconfirmed plans. Reject if wear is already recorded; never touch confirmed history. One stable mutation ID.",
-  createOutfit:"Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage (8 MiB max, standard base64). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
+  createOutfit:"Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage up to 8 MiB (images:read required only when coverImage is included). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
   setPrimaryImage:"Change which existing garment image is primary; requires owned, visible image asset and current revision.",
   deleteGarmentImage:"Remove an existing garment image; requires owned, visible image asset and current revision.",
   adoptRecommendation:"Adopt a recommendation as the primary plan for date; itemIds must be unique, existing garment UUIDs.",
@@ -90,9 +94,9 @@ const descriptions:Record<string,string>={
   swapBackup:"Promote an existing backup plan for this date; pass its current expectedRevision.",
   removePlan:"Delete a plan at its current revision; cancel actual wear before deleting a worn plan.",
   togglePackingItem:"Set a single packing checklist item to checked/unchecked on the requested trip and expectedRevision.",
-  updateOutfit:"Update one outfit's name or scene at its current revision.",
+  updateOutfit:"Update one outfit's name, scene, itemIds, favorite flag, or coverImage at its current revision. Changing itemIds preserves worn historical snapshots on already-worn plans. coverImage requires images:read (text-only edits do not); replacing preserves the previous cover in images[]; null removes the cover binding.",
   deleteOutfit:"Delete one outfit at its current revision.",
-  updateWishlistItem:"Update wishlist item attributes at its current revision, including valid garment category/subcategory combinations.",
+  updateWishlistItem:"Update wishlist item attributes (including optional public HTTPS productUrl and assessment) at its current revision, including valid garment category/subcategory combinations.",
   setWishlistStatus:"Set wishlist status at current revision; purchased converts to an owned garment once without asking for a storage location; keeps compatibility defaults and existing data.",
   deleteWishlistItem:"Delete a wishlist item at its current revision.",
   getWardrobeImage:"Read private image bytes by exact owner resource/entityId/assetId. Defaults to thumbnail. Returns up to 1 MiB decoded bytes in base64 plus full and chunk SHA-256, totalBytes, offset, nextOffset. For original larger than one chunk, pass nextOffset and same expectedSha256 on every subsequent call; reconstruct in order and verify full SHA-256. No public URLs."
@@ -100,13 +104,17 @@ const descriptions:Record<string,string>={
 const reads=Object.keys({...UI_READ_ARGS,...WEATHER_READ_ARGS}),writes=Object.keys({...UI_WRITE_ARGS,...WEATHER_WRITE_ARGS});
 const schemaByName:Record<string,z.ZodTypeAny>={...UI_READ_ARGS,...UI_WRITE_ARGS,...WEATHER_READ_ARGS,...WEATHER_WRITE_ARGS,getWardrobeImage:imageArgs};
 const readNames=new Set(reads),writeNames=new Set(writes);
-const destructive=new Set(["deleteGarment","deleteGarmentImage","deleteOutfit","deleteWishlistItem","removePlan","upsertPackingList","setDailyRecommendations"]);
+const destructive=new Set(["deleteGarment","deleteGarmentImage","deleteOutfit","deleteWishlistItem","deletePackingList","removePlan","upsertPackingList","setDailyRecommendations"]);
 const mutates=(name:string)=>writeNames.has(name);
 const toolCatalog=Object.entries(schemaByName).map(([name,schema])=>{
   const inputSchema=jsonSchema(schema);
   if(name==="adoptRecommendation"||name==="markWorn"||name==="createOutfit") {
     const props=inputSchema.properties as Record<string,JsonSchema>;
     const prop=name==="markWorn"?"garmentIds":"itemIds";if(props[prop])props[prop]={...props[prop],uniqueItems:true};
+  }
+  if(name==="updateOutfit"){
+    const patchProps=(inputSchema.properties as Record<string,any>)?.patch?.properties;
+    if(patchProps?.itemIds)patchProps.itemIds={...patchProps.itemIds,uniqueItems:true};
   }
   if(name==="setDailyRecommendations"){
     const p=inputSchema.properties as Record<string,any>;

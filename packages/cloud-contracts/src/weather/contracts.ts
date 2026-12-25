@@ -10,6 +10,7 @@ export const WeatherLanguageSchema = z.enum(["zh", "en"]);
 export const WeatherUnitSchema = z.enum(["m", "i"]);
 export const WeatherEndpointSchema = z.enum(["now", "hourly", "daily"]);
 export const WeatherProviderIdSchema = z.literal("qweather");
+export const WeatherTimestampSourceSchema = z.enum(["provider_updated", "observed", "fetched", "context_resolved"]);
 export const WeatherProviderErrorCodeSchema = z.enum([
   "disabled", "unconfigured", "timeout", "rate_limited", "auth_failed", "upstream_unavailable", "invalid_response",
 ]);
@@ -70,6 +71,9 @@ export const LocationDateOverrideStateSchema = z.object({
 
 export const NormalizedWeatherNowSchema = z.object({
   observedAt: DateTimeSchema,
+  // v1 omits a model publication timestamp; cache timestamp is not that value.
+  providerTimestampUnknown: z.literal(true).optional(),
+  sourceVersion: z.literal("v1").optional(),
   temperatureC: z.number().finite().min(-80).max(80),
   feelsLikeC: z.number().finite().min(-100).max(100).optional(),
   weatherCode: z.string().regex(/^\d{3}$/),
@@ -77,17 +81,20 @@ export const NormalizedWeatherNowSchema = z.object({
   windDirectionDeg: z.number().finite().min(0).max(360).optional(),
   windScale: z.string().trim().min(1).max(16).optional(),
   windSpeedKph: z.number().finite().nonnegative().max(500).optional(),
+  windGustKph: z.number().finite().nonnegative().max(500).optional(),
   humidity: z.number().finite().min(0).max(100).optional(),
   precipitationMm: z.number().finite().nonnegative().max(2000).optional(),
   pressureHpa: z.number().finite().min(500).max(1200).optional(),
   visibilityKm: z.number().finite().nonnegative().max(1000).optional(),
   cloudCover: z.number().finite().min(0).max(100).optional(),
+  uvIndex: z.number().finite().min(0).max(30).optional(),
 }).strict();
 
 export const NormalizedWeatherHourSchema = z.object({
   time: DateTimeSchema,
   // v1 omits a model publication timestamp; cache timestamp is not that value.
   providerTimestampUnknown: z.literal(true).optional(),
+  sourceVersion: z.literal("v1").optional(),
   feelsLikeC: z.number().finite().min(-100).max(100).optional(),
   windGustKph: z.number().finite().nonnegative().max(500).optional(),
   windDirectionDeg: z.number().finite().min(0).max(360).optional(),
@@ -106,6 +113,9 @@ export const NormalizedWeatherHourSchema = z.object({
 const ClockTimeSchema = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 export const NormalizedWeatherDaySchema = z.object({
   date: RealDateSchema,
+  // v1 omits a model publication timestamp; cache timestamp is not that value.
+  providerTimestampUnknown: z.literal(true).optional(),
+  sourceVersion: z.literal("v1").optional(),
   temperatureMinC: z.number().finite().min(-80).max(80),
   temperatureMaxC: z.number().finite().min(-80).max(80),
   dayWeatherCode: z.string().regex(/^\d{3}$/),
@@ -181,7 +191,7 @@ export const WeatherAvailabilityReasonSchema = z.enum([
 export const WeatherEndpointEvidenceSchema = z.object({
   endpoint: WeatherEndpointSchema,
   freshness: WeatherCacheFreshnessSchema,
-  providerUpdatedAt: DateTimeSchema,
+  providerUpdatedAt: DateTimeSchema.optional(),
   fetchedAt: DateTimeSchema,
   expiresAt: DateTimeSchema,
   staleUntil: DateTimeSchema,
@@ -198,6 +208,7 @@ export const WeatherOverviewSchema = z.object({
     weatherSource: z.enum(["forecast", "layering_default"]),
     weatherConfidence: z.number().finite().min(0).max(1),
     weatherUpdatedAt: DateTimeSchema,
+    weatherTimestampSource: WeatherTimestampSourceSchema.optional(),
     temperatureMinC: z.number().finite().min(-60).max(60).optional(),
     temperatureMaxC: z.number().finite().min(-60).max(60).optional(),
     currentTemperatureC: z.number().finite().min(-80).max(80).optional(),
@@ -232,6 +243,7 @@ export const WeatherOverviewSchema = z.object({
 export type WeatherLanguage = z.infer<typeof WeatherLanguageSchema>;
 export type WeatherUnit = z.infer<typeof WeatherUnitSchema>;
 export type WeatherEndpoint = z.infer<typeof WeatherEndpointSchema>;
+export type WeatherTimestampSource = z.infer<typeof WeatherTimestampSourceSchema>;
 export type WeatherProviderErrorCode = z.infer<typeof WeatherProviderErrorCodeSchema>;
 export type WeatherLocationCandidate = z.infer<typeof WeatherLocationCandidateSchema>;
 export type PutLocationProfileCommand = z.infer<typeof PutLocationProfileCommandSchema>;

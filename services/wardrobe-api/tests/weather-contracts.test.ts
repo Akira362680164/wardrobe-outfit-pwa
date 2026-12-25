@@ -4,6 +4,7 @@ import {
   DeleteLocationProfileCommandSchema,
   PutLocationOverrideCommandSchema,
   PutLocationProfileCommandSchema,
+  RecommendationDisplayItemV3Schema,
   ResolveDeviceLocationCommandSchema,
   WeatherCacheEntrySchema,
   WeatherLocationSearchQuerySchema,
@@ -84,5 +85,57 @@ describe("weather and location strict contracts", () => {
     };
     expect(WeatherOverviewSchema.safeParse({ ...fallback, weatherEvidence: { ...fallback.weatherEvidence, currentTemperatureC: 20 } }).success).toBe(false);
     expect(WeatherOverviewSchema.safeParse({ ...fallback, weatherEvidence: { ...fallback.weatherEvidence, dayWeatherCode: "998" } }).success).toBe(false);
+  });
+
+  it("accepts v1 endpointFreshness without providerUpdatedAt and explicit weatherTimestampSource", () => {
+    const v1Endpoint = {
+      endpoint: "daily" as const,
+      freshness: "fresh" as const,
+      fetchedAt: "2026-07-14T12:00:00.000Z",
+      expiresAt: "2026-07-14T15:00:00.000Z",
+      staleUntil: "2026-07-15T00:00:00.000Z",
+    };
+    const overview = WeatherOverviewSchema.parse({
+      targetDate: "2026-07-14",
+      contextMode: "forecast",
+      resolvedLocation: { locationId: "101020100", displayName: "上海", timezone: "Asia/Shanghai" },
+      locationSource: "home_city",
+      targetTimezone: "Asia/Shanghai",
+      contextResolvedAt: "2026-07-14T12:00:00.000Z",
+      weatherEvidence: {
+        weatherSource: "forecast",
+        weatherConfidence: 1,
+        weatherUpdatedAt: "2026-07-14T12:00:00.000Z",
+        weatherTimestampSource: "fetched",
+        temperatureMinC: 24,
+        temperatureMaxC: 31,
+        summary: "多云",
+      },
+      endpointFreshness: [v1Endpoint],
+      availabilityReason: "available",
+    });
+    expect(overview.endpointFreshness[0]).not.toHaveProperty("providerUpdatedAt");
+    expect(RecommendationDisplayItemV3Schema.parse({
+      recommendationId: "10000000-0000-4000-8000-000000000001",
+      recommendationRevision: 1,
+      inputFingerprint: "a".repeat(64),
+      targetDate: "2026-07-14",
+      generationBatchId: "10000000-0000-4000-8000-000000000002",
+      readiness: "ready",
+      generationMode: "rule_only",
+      generatedAt: "2026-07-14T12:00:00.000Z",
+      expiresAt: "2026-08-14T12:00:00.000Z",
+      weatherEvidence: overview.weatherEvidence,
+      recommendations: [],
+      contextMode: "forecast",
+      targetTimezone: "Asia/Shanghai",
+      contextResolvedAt: "2026-07-14T12:00:00.000Z",
+      resolvedLocation: overview.resolvedLocation,
+      locationSource: "home_city",
+      algorithmVersion: "wardora-recommendation-realtime-v1",
+      ruleVersion: "wardora-rules-realtime-1",
+      availabilityReason: "available",
+      endpointFreshness: [v1Endpoint],
+    }).endpointFreshness[0]).not.toHaveProperty("providerUpdatedAt");
   });
 });

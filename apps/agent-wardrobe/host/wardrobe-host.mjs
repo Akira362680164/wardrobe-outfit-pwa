@@ -7,20 +7,23 @@
 const READS = new Set([
   'getConnectionStatus', 'getSyncVersion', 'getToday', 'listGarments', 'getGarment',
   'listLocations', 'listOutfits', 'getOutfit', 'listPlans', 'listPackingLists',
-  'getPackingList', 'listWishlist', 'getWishlistItem',
+  'getPackingList', 'listWishlist', 'getWishlistItem', 'searchWeatherLocations',
+  'listWeatherOverrides',
 ]);
 const WRITES = new Set([
   'updateGarment', 'deleteGarment', 'setPrimaryImage', 'deleteGarmentImage',
   'adoptRecommendation', 'markWorn', 'cancelWorn', 'swapBackup', 'removePlan',
   'togglePackingItem', 'updateOutfit', 'deleteOutfit', 'updateWishlistItem',
-  'setWishlistStatus', 'deleteWishlistItem', 'appendGarmentImage', 'createOutfit', 'createWishlistItem', 'upsertPackingList', 'setDailyRecommendations',
+  'setWishlistStatus', 'deleteWishlistItem', 'appendGarmentImage', 'createOutfit',
+  'createWishlistItem', 'upsertPackingList', 'deletePackingList', 'updateImageProvenance',
+  'setDailyRecommendations', 'setWeatherLocation',
 ]);
 const RESPONSE_LIMIT = 16 * 1024 * 1024;
 const REQUEST_LIMIT = 128 * 1024;
 const UPLOAD_REQUEST_LIMIT = 12 * 1024 * 1024;
-const UPLOAD_ACTIONS = new Set(['appendGarmentImage','createOutfit','createWishlistItem']);
+const UPLOAD_ACTIONS = new Set(['appendGarmentImage','createOutfit','updateOutfit','createWishlistItem']);
 const TOKEN = /^wdr_(muse|dot|personal)_[A-Za-z0-9_-]{30,256}$/;
-const CALL_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const CALL_ID = /^[A-Za-z0-9._:-]{1,160}$/;
 const UUID = '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}';
 const ASSET_PATH = new RegExp(`^(garments|outfits|wishlist)/(${UUID})/(${UUID})/(original|thumbnail)$`);
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
@@ -28,9 +31,25 @@ const MESSAGES = {
   not_connected: '尚未连接衣橱服务器或没有此权限',
   not_found: '记录不存在',
   revision_conflict: '记录已变化，请刷新后重试',
+  mutation_conflict: '同一个操作编号已用于不同内容，请更换后重试',
+  mutation_in_progress: '操作尚未完成，请稍后重试',
+  precondition_failed: '当前状态不允许此操作，请先调整后重试',
+  rate_limited: '请求过于频繁，请稍后重试',
   validation: '请求参数无效',
   server: '衣橱服务暂不可用，请稍后重试',
 };
+const SAFE_PRECONDITION_MESSAGES = new Set([
+  '请先取消实际穿着，再删除计划',
+  '当天已有实际穿着，请先取消确认',
+  '只能采用尚未穿着的计划',
+  '只能确认计划中的穿搭',
+  '只能取消已确认的穿搭',
+  '只有尚未确认穿着的备选计划可以切换',
+  '当天有其他关联穿着记录，请先在衣橱内处理，以免影响穿着历史',
+  '该实际穿搭未关联可恢复的唯一计划，请在衣橱中取消',
+  '该计划已是当前主计划',
+  '当天存在多个主计划，请先整理计划',
+]);
 
 function headers(extra = {}) {
   return {
@@ -101,11 +120,28 @@ async function readJson(message, limit) {
   if (type !== 'application/json') throw new TypeError('expected JSON');
   return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(await readLimited(message, limit)));
 }
-function errorForStatus(status, current) {
+function errorForStatus(status, upstreamError, retryAfterHeader) {
   if (status === 401 || status === 403) return failed(status, 'not_connected');
   if (status === 404) return failed(404, 'not_found');
-  if (status === 409) return json({ error: { code: 'revision_conflict',
-    message: MESSAGES.revision_conflict, ...(current !== undefined ? { current } : {}) } }, 409);
+  if (status === 429) {
+    const extra = {};
+    const ra = typeof retryAfterHeader === 'string' ? retryAfterHeader.trim() : '';
+    if (/^\d{1,6}$/.test(ra)) extra['Retry-After'] = ra;
+    return failed(429, 'rate_limited', MESSAGES.rate_limited, extra);
+  }
+  if (status === 409) {
+    const code = upstreamError?.code;
+    if (code === 'mutation_conflict') return failed(409, 'mutation_conflict');
+    if (code === 'mutation_in_progress') return failed(409, 'mutation_in_progress');
+    if (code === 'precondition_failed') {
+      const msg = typeof upstreamError?.message === 'string' && SAFE_PRECONDITION_MESSAGES.has(upstreamError.message)
+        ? upstreamError.message : MESSAGES.precondition_failed;
+      return failed(409, 'precondition_failed', msg);
+    }
+    const current = upstreamError?.current;
+    return json({ error: { code: 'revision_conflict',
+      message: MESSAGES.revision_conflict, ...(current !== undefined ? { current } : {}) } }, 409);
+  }
   if (status === 400 || status === 422) return failed(status, 'validation');
   return failed(502, 'server');
 }
@@ -193,7 +229,7 @@ export function createWardrobeHost(config) {
     // A conflicting idempotency key is not a stale entity revision: refreshing
     // the item cannot fix reuse of the same id for a different request.
     if (reply.status === 409 && result?.error?.code === 'validation') return failed(409, 'validation');
-    if (!reply.ok) return errorForStatus(reply.status, result?.error?.current);
+    if (!reply.ok) return errorForStatus(reply.status, result?.error, reply.headers.get('retry-after'));
     if (!isRecord(result) || !('data' in result) || 'error' in result) return failed(502, 'server');
     return json({ data: result.data });
   }

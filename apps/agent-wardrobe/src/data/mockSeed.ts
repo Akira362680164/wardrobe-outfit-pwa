@@ -670,7 +670,7 @@ const GARMENT_SEEDS: GarmentSeed[] = [
     id: 'g-40',
     name: '格纹羊绒围巾',
     category: 'accessories',
-    subcategory: 'scarf',
+    subcategory: 'scarf_shawl',
     colors: { mode: 'multicolor', primaries: ['驼', '黑', '酒红'] },
     seasons: ['autumn', 'winter'],
     styles: ['commute', 'elegant', 'vacation'],

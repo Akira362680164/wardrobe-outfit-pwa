@@ -10,6 +10,7 @@ import {
 } from '../contract';
 import { createInitialMockState, type MockState } from './mockSeed';
 import { todayIsoDate } from '../utils/helpers';
+import { addAuthorityDays } from '../utils/weatherForecast';
 
 export interface MockSourceOptions {
   scenario?: 'normal' | 'empty' | 'disconnected';
@@ -102,7 +103,7 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
         mode: 'mock',
         connected: state.connected,
         wardrobeAlias: state.connected ? '本地模拟衣橱' : undefined,
-        scopes: state.connected ? ['list', 'write', 'image'] : [],
+        scopes: state.connected ? ['wardrobe:read', 'wardrobe:write', 'images:read'] : [],
         syncVersion: state.syncVersion,
         lastSyncedAt: state.updatedAt,
       };
@@ -110,17 +111,85 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
 
     getToday: async (args) => {
       await delay('getToday');
-      const date = args?.date ?? todayIsoDate();
+      const actualToday = todayIsoDate();
+      const date = args?.date ?? actualToday;
+      const isActualToday = date === actualToday;
       const dayPlans = state.plans.filter((p) => p.date === date);
       const worn = dayPlans.find((p) => p.status === 'worn') ?? null;
       const primary =
         dayPlans.find((p) => p.role === 'primary' && p.status !== 'skipped') ?? null;
       const backups = dayPlans.filter((p) => p.role === 'backup' && p.status !== 'skipped');
       const firstTrip = state.packingLists[0] ?? null;
+      const weather = isActualToday ? state.weather : null;
+      const baseAttribution = state.weather?.attribution ?? null;
+      const forecastDays = state.weather
+        ? [0, 1, 2].map((offset) => {
+            const d = addAuthorityDays(actualToday, offset);
+            return {
+              date: d,
+              city: state.weather!.city,
+              locationId: null,
+              locationSource: state.weather!.locationSource ?? ('default_city' as const),
+              availabilityReason: 'available' as const,
+              dayCondition: state.weather!.condition,
+              nightCondition: state.weather!.condition,
+              dayWeatherCode: state.weather!.weatherCode,
+              minC: state.weather!.minC + (offset === 1 ? -1 : offset === 2 ? 1 : 0),
+              maxC: state.weather!.maxC + (offset === 1 ? 0 : offset === 2 ? 2 : 0),
+              updatedAt: state.weather!.updatedAt,
+              fetchedAt: state.updatedAt,
+              stale: state.weather!.stale ?? false,
+              ...(offset === 0
+                ? {
+                    currentTempC: state.weather!.tempC,
+                    currentFeelsLikeC: state.weather!.feelsLikeC,
+                    currentCondition: state.weather!.condition,
+                    currentWeatherCode: state.weather!.weatherCode,
+                    currentUpdatedAt: state.weather!.updatedAt,
+                    currentStale: state.weather!.stale ?? false,
+                  }
+                : {}),
+              attribution: baseAttribution,
+            };
+          })
+        : [];
+      const forecast = forecastDays.find((f) => f.date === date) ?? null;
+      const weatherDetail = args?.includeWeatherDetail
+        ? {
+            date,
+            city: forecast?.city ?? null,
+            locationId: forecast?.locationId ?? null,
+            timezone: forecast ? 'Asia/Shanghai' : null,
+            availabilityReason: forecast
+              ? ('available' as const)
+              : state.weather
+                ? ('forecast_out_of_range' as const)
+                : ('locationless' as const),
+            hours: [],
+            ...(forecast
+              ? {
+                  daily: {
+                    minC: forecast.minC,
+                    maxC: forecast.maxC,
+                    dayCondition: forecast.dayCondition,
+                    nightCondition: forecast.nightCondition,
+                    updatedAt: forecast.updatedAt,
+                    fetchedAt: forecast.fetchedAt,
+                    stale: forecast.stale,
+                    attribution: forecast.attribution ?? undefined,
+                  },
+                }
+              : {}),
+            attribution: forecast?.attribution ?? null,
+          }
+        : undefined;
 
       return clone({
         date,
-        weather: state.weather,
+        weather,
+        ...(forecastDays.length > 0 ? { forecastDays } : {}),
+        forecast,
+        ...(weatherDetail !== undefined ? { weatherDetail } : {}),
         primary,
         backups,
         worn,
@@ -348,6 +417,9 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
     adoptRecommendation: async ({ date, title, scene, itemIds, outfitId, clientMutationId }) => {
       await delay('adoptRecommendation');
       return remember(`adoptRecommendation:${clientMutationId}`, () => {
+        if (state.plans.some((p) => p.date === date && p.status === 'worn')) {
+          throw new ActionError('precondition_failed', '当天已有实际穿着，请先取消确认');
+        }
         const now = new Date().toISOString();
         const existingPrimary = state.plans.find((p) => p.date === date && p.role === 'primary');
         if (existingPrimary) {
@@ -453,6 +525,9 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
       return remember(`removePlan:${clientMutationId}`, () => {
         const target = state.plans.find((p) => p.id === planId);
         if (!target) throw new ActionError('not_found', '计划不存在');
+        if (target.status === 'worn') {
+          throw new ActionError('precondition_failed', '请先取消实际穿着，再删除计划');
+        }
         if (target.revision !== expectedRevision) {
           throw new ActionError('revision_conflict', '计划已在别处更新，已刷新', clone(target));
         }
@@ -626,7 +701,7 @@ export function createMockSource(options: MockSourceOptions = {}): DataSource {
           mode: 'mock',
           connected: true,
           wardrobeAlias: '本地模拟衣橱',
-          scopes: ['list', 'write', 'image'],
+          scopes: ['wardrobe:read', 'wardrobe:write', 'images:read'],
           syncVersion: state.syncVersion,
           lastSyncedAt: state.updatedAt,
         },

@@ -1,40 +1,41 @@
-# Wardora real hourly forecast candidate (2026-12-26)
+# Wardora QWeather Weather v1 reference (current / daily / hourly)
 
-No deployment, credential changes, data migration, new jobs or user writes.
-The existing 39 tools remain. Only getToday gains optional includeWeatherDetail:boolean.
+> **Status note**: Active Weather v1 contract (`getToday({date?, includeWeatherDetail?: boolean})`). All three weather endpoints (`current`, `daily`, `hourly`) run exclusively on QWeather Weather v1 (`/weather/v1/{current,daily,hourly}/{lat}/{lon}`) with zero `/v7/weather/*` production dependency. GeoAPI remains `/geo/v2/city/lookup` and AirQuality remains `/airquality/v1/{current,daily}/{lat}/{lon}`. Business rules live in `skills/wardora/playbooks/weather-location.md`.
 All timestamps and model values are actual provider evidence or explicitly unknown.
 
 ## Provider / cost
-Official current hourly documentation:
+Official Weather v1 documentation:
+- https://dev.qweather.com/docs/api/weather/weather-current/
+- https://dev.qweather.com/docs/api/weather/weather-daily-forecast/
 - https://dev.qweather.com/docs/api/weather/weather-hourly-forecast/
 - https://dev.qweather.com/docs/deprecated/
 - https://dev.qweather.com/docs/best-practices/cache/
 
-QWeather documented v1 hourly offers explicit feelsLike, windGust, precipitation
-amount/probability, humidity and UV; legacy city v7 hourly does not guarantee
-these. Existing JWT/dedicated host is unchanged. Request one 96-hour UTC v1
-forecast from a resolved city centroid; 96h covers the three Shanghai-calendar
-dates even if the destination is locally one day behind. Geo lookup only if
-the resolved saved city lacks coordinates; default Shanghai uses approximate
-city center (not GPS). Now/daily still use existing v7 endpoints and independent
-20min/3h caches; hourly uses the *same existing* location/endpoint key, one
-hour TTL, DB singleflight and stale fallback, including across both users and
-detail calls. Existing v7 cache converts on ordinary TTL expiration; no forced
-invalidation. An hourly API auth/schema failure is temporarily negatively
-cached; no automatic v7 fallback call or second paid provider. Provider account
-availability of v1 must be confirmed by one authorized controlled live request
-before deployment; current tests only use synthetic documented payloads.
+All weather endpoints (`current`, `daily` `days=7`, `hourly` `hours=96`) use
+`localTime=false`, `lang`, no legacy `unit=m`, dedicated `*.qweatherapi.com`
+host, and existing Ed25519 JWT. Missing city coordinates trigger at most one
+coalesced `/geo/v2/city/lookup` call cached in memory (TTL 6h, max 256 entries);
+no device GPS. Normalized DTOs are tagged with `sourceVersion: "v1"` so legacy
+v7 rows in `weather_cache` are ignored for freshness and refreshed single-flight
+without any DB schema migration. Existing cache TTLs remain 20m (`now`), 1h
+(`hourly`), 3h (`daily`), with negative-cache backoff for transient and
+auth/schema/config errors across all three endpoints. No permanent `/v7/weather`
+fallback.
 
-The v1 metadata exposes attribution and tag, but not published model timestamp.
-Existing cache DB compatibility uses an internal 1970 sentinel plus
-providerTimestampUnknown:true on normalized hours; never expose this sentinel
-as a weather timestamp. Legacy aggregate timestamp uses actual now/daily/v7
-update times, not receipt time; if none exist it marks legacy aggregate
-unavailable. Legacy endpointFreshness omits v1 hourly entry rather than weakening
-old persisted recommendation contracts; new detail/feels range exposes genuine
-hourlyFetchedAt/hourlyStale and its attribution, but no invented hourlyUpdatedAt.
-Every layer must display the actual supplied attribution statements/links
-(`sources` contains v1 metadata.attributions) alongside weather values.
+Weather v1 metadata exposes `attributions` and `tag`, without a model
+publication timestamp. Cache DB compatibility uses the internal
+`1970-01-01T00:00:00.000Z` sentinel plus `providerTimestampUnknown: true` on
+normalized DTOs; that sentinel is NEVER exposed to APIs, recommendations, or UI.
+`overview-service` keeps valid v1 responses `availabilityReason: "available"`
+with `weatherTimestampSource: "fetched"` and `weatherUpdatedAt = fetchedAt`,
+while `endpointFreshness[].providerUpdatedAt`, `forecast.updatedAt`,
+`forecast.currentUpdatedAt`, `weather.updatedAt`, and
+`weatherDetail.hourlyUpdatedAt` are omitted unless a genuine upstream model
+timestamp exists. Real `observedAt` (`validTime`), `fetchedAt`,
+`currentFetchedAt`, `currentObservedAt`, and `hourlyFetchedAt` are always
+preserved. Every layer must display the actual supplied attribution statements
+and links (`sources` contains v1 `metadata.attributions`) alongside weather
+values.
 
 ## getToday
 `getToday({date?,includeWeatherDetail?:boolean})` (date is existing

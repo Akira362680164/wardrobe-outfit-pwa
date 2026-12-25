@@ -1,19 +1,21 @@
 import { validateInitialGarmentReview } from "../workspace/garment-review.js";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { sql } from "drizzle-orm";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
-import sharp from "sharp";
+import { GARMENT_CATEGORY_IDS, GARMENT_STATUS_VALUES, COLOR_CATALOG } from "@wardrobe/domain-catalog";
 import { WorkspaceCreateCommandSchema, GarmentMeasurementsSchema, GarmentReviewIssuesSchema, ImageProvenanceSchema } from "@wardrobe/cloud-contracts";
 import type { SessionService } from "../auth/session.js";
 import { AuthApiError } from "../auth/registrations.js";
 import { AssetApiError, type AssetService } from "../assets/service.js";
-import type { WorkspaceCommandService } from "../workspace/command-service.js";
+import { WorkspaceCommandService } from "../workspace/command-service.js";
 import type { WorkspaceQueryService } from "../workspace/query-service.js";
 import { sendWorkspaceError, WorkspaceApiError } from "../workspace/errors.js";
 import { PersonalAgentGrantService, type AgentScope } from "./grants.js";
 
 import { registerUiRoutes } from "./ui-routes.js";
 import { isUiMcpTool, runUiMcpTool, uiMcpTools, jsonSchema } from "./ui-mcp.js";
+import { prepareUiImage, stageUiImage } from "./ui-image-write.js";
 import { validateGarmentMeasurements } from "../workspace/payload-normalizer.js";
 import { AgentWeatherService, type AgentWeatherServiceLike } from "./ui-weather.js";
 
@@ -22,25 +24,150 @@ const GrantCreateSchema = z.object({ client: z.enum(["muse", "dot"]), label: z.s
 const ActionSchema = z.object({ action: z.string().min(1).max(80), args: z.record(z.unknown()).default({}) });
 const ListArgsSchema = z.object({ cursor: z.string().optional(), limit: z.coerce.number().int().min(1).max(100).default(50) });
 const IdSchema = z.object({ id: z.string().uuid() });
+const ColorEnumSchema = z.enum(COLOR_CATALOG.map(c => c.value) as [string, ...string[]]);
+const GarmentColorsSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("single"), primary: ColorEnumSchema }).strict(),
+  z.object({ mode: z.literal("main_with_accent"), primary: ColorEnumSchema, accents: z.array(ColorEnumSchema).min(1).max(8) }).strict(),
+  z.object({ mode: z.literal("multicolor"), primaries: z.array(ColorEnumSchema).min(2).max(8) }).strict(),
+]);
+const GarmentTempRangeSchema = z.object({
+  minC: z.number().finite().min(-100).max(100).optional(),
+  maxC: z.number().finite().min(-100).max(100).optional(),
+}).strict();
+const CreateGarmentPayloadDocSchema = z.object({
+  name: z.string().trim().min(1).max(200),
+  category: z.enum(GARMENT_CATEGORY_IDS),
+  subcategory: z.string().max(100).nullable().optional(),
+  colors: GarmentColorsSchema,
+  productColorName: z.string().trim().min(1).max(120).nullable().optional(),
+  productColorCode: z.string().trim().min(1).max(80).nullable().optional(),
+  seasons: z.array(z.string().max(80)).max(30).optional(),
+  styles: z.array(z.string().max(80)).max(30).optional(),
+  temperatureRange: GarmentTempRangeSchema.nullable().optional(),
+  material: z.string().max(300).nullable().optional(),
+  price: z.number().finite().nonnegative().max(100000000).nullable().optional(),
+  notes: z.string().max(4000).nullable().optional(),
+  productUrl: z.string().max(2048).nullable().optional(),
+  formality: z.number().finite().optional(),
+  warmth: z.number().finite().optional(),
+  fitNotes: z.string().max(1000).nullable().optional(),
+  status: z.enum(GARMENT_STATUS_VALUES).optional(),
+  wornDates: z.array(z.string()).optional(),
+  locationId: z.string().min(1).max(200).optional(),
+  measurements: GarmentMeasurementsSchema.nullable().optional(),
+  needsReview: z.boolean().optional(),
+  reviewIssues: GarmentReviewIssuesSchema.optional(),
+});
 const ImageInputSchema = z.object({
-  fieldName: z.string().min(1).max(80).default("imageDataUrl"),
+  fieldName: z.literal("imageDataUrl").default("imageDataUrl"),
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   base64: z.string().min(1).max(12 * 1024 * 1024),
   width: z.number().int().positive().max(12000).optional(),
   height: z.number().int().positive().max(12000).optional(),
-  provenance:ImageProvenanceSchema.optional(),
-});
+  provenance: ImageProvenanceSchema.optional(),
+}).strict();
+
+const FORBIDDEN_CREATE_GARMENT_KEYS = new Set([
+  "imageDataUrl", "coverImageDataUrl", "primaryImageAssetId", "imageProvenanceByAssetId",
+  "referenceOutfitImages", "outfitRealImages", "assetRefs", "assetMutations",
+  "originalImageUrl", "thumbnailUrl", "thumbUrl", "originalUrl",
+]);
+const PROTECTED_LEGACY_PAYLOAD_KEYS = new Set([
+  "imageDataUrl", "coverImageDataUrl", "primaryImageAssetId", "imageProvenanceByAssetId",
+  "referenceOutfitImages", "outfitRealImages", "originalImageUrl", "thumbnailUrl",
+  "thumbUrl", "originalUrl",
+]);
+
+function containsDataUri(value: unknown, depth = 0): boolean {
+  if (depth > 8 || value === null || value === undefined) return false;
+  if (typeof value === "string") return /^data:/i.test(value.trim());
+  if (Array.isArray(value)) return value.some(item => containsDataUri(item, depth + 1));
+  if (typeof value === "object") return Object.values(value).some(item => containsDataUri(item, depth + 1));
+  return false;
+}
+
+function assertSafeCreateGarmentPayload(payload: Record<string, unknown>) {
+  for (const key of Object.keys(payload)) {
+    if (FORBIDDEN_CREATE_GARMENT_KEYS.has(key)) {
+      throw new WorkspaceApiError(422, "invalid_request", `不允许在 payload 中直接传入受保护字段：${key}`);
+    }
+  }
+  if (containsDataUri(payload)) {
+    throw new WorkspaceApiError(422, "invalid_request", "不允许在 payload 中内嵌 data: 图片数据");
+  }
+}
+
+function stripProtectedStrings(value: unknown, depth = 0): unknown {
+  if (depth > 8 || value === null || value === undefined) return value;
+  if (typeof value === "string") return /^data:/i.test(value.trim()) ? undefined : value;
+  if (Array.isArray(value)) return value.map(item => stripProtectedStrings(item, depth + 1)).filter(item => item !== undefined);
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value)) {
+      if (PROTECTED_LEGACY_PAYLOAD_KEYS.has(k)) continue;
+      const cleaned = stripProtectedStrings(v, depth + 1);
+      if (cleaned !== undefined) out[k] = cleaned;
+    }
+    return out;
+  }
+  return value;
+}
+
+function sanitizeLegacyEntity(entity: unknown, scopes: string[]): unknown {
+  if (scopes.includes("images:read") || !entity || typeof entity !== "object") return entity;
+  const row = entity as Record<string, unknown>;
+  return {
+    ...row,
+    ...(row.payload && typeof row.payload === "object" ? { payload: stripProtectedStrings(row.payload) } : {}),
+    ...("assetRefs" in row ? { assetRefs: {} } : {}),
+  };
+}
+
+function sanitizeLegacyResponse(value: unknown, scopes: string[]): unknown {
+  if (scopes.includes("images:read") || !value || typeof value !== "object") return value;
+  const obj = value as Record<string, unknown>;
+  if ("items" in obj && Array.isArray(obj.items)) {
+    return { ...obj, items: obj.items.map(item => sanitizeLegacyEntity(item, scopes)) };
+  }
+  if ("data" in obj && obj.data && typeof obj.data === "object") {
+    return { ...obj, data: sanitizeLegacyEntity(obj.data, scopes) };
+  }
+  if ("entity" in obj && obj.entity && typeof obj.entity === "object") {
+    return { ...obj, entity: sanitizeLegacyEntity(obj.entity, scopes) };
+  }
+  return obj;
+}
+
+function entityHasImages(entity: unknown): boolean {
+  if (!entity || typeof entity !== "object") return false;
+  const refs = (entity as { assetRefs?: unknown }).assetRefs;
+  return Boolean(refs && typeof refs === "object" && Object.keys(refs as Record<string, unknown>).length > 0);
+}
 
 /** Actual catalog used by both authenticated backend discovery and the
  * statically packaged owner-private Dot Site facade. */
 export function personalAgentMcpTools(scopes:string[]) {
   const canRead=scopes.includes("wardrobe:read");
+  const createPayloadSchema = { ...jsonSchema(CreateGarmentPayloadDocSchema), additionalProperties: true };
+  const createImageSchema = {
+    type: "object",
+    required: ["mimeType", "base64"],
+    properties: {
+      fieldName: { const: "imageDataUrl", type: "string", default: "imageDataUrl" },
+      mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] },
+      base64: { type: "string", minLength: 1, maxLength: 12 * 1024 * 1024 },
+      width: { type: "integer", minimum: 1, maximum: 12000 },
+      height: { type: "integer", minimum: 1, maximum: 12000 },
+      provenance: jsonSchema(ImageProvenanceSchema),
+    },
+    additionalProperties: false,
+  };
   return [
           ...(canRead ? [
             { name: "list_garments", description: "List clothes from the authenticated user's wardrobe.", inputSchema: { type: "object", properties: { cursor: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 100 } } } },
             { name: "get_garment", description: "Read one garment owned by the authenticated user.", inputSchema: { type: "object", required: ["id"], properties: { id: { type: "string", format: "uuid" } } } },
           ] : []),
-          ...(canRead && scopes.includes("wardrobe:write") ? [{ name: "create_garment", description: "Save one garment and optional image to the authenticated user's wardrobe. Optional payload.measurements: only verified actual finished-garment dimensions in cm, from an exact official product chart for the purchased size or owner-measured; omit unknown values; never use a body sizing chart or infer cm from pixels. Confident intake needs no review flag. Use optional payload.reviewIssues only for genuine wardrobe-relevant uncertainty (field, concrete reason, optional judgment/candidates/candidateDetails and genuine AI estimate only where actually provided, pending status). Unknown optional product metadata is not a review issue.", inputSchema: { type: "object", required: ["clientMutationId", "payload"], properties: { clientMutationId: { type: "string", format: "uuid" }, payload: { type: "object", properties: { measurements: jsonSchema(GarmentMeasurementsSchema.nullable()), needsReview:{type:"boolean"},reviewIssues:jsonSchema(GarmentReviewIssuesSchema) }, additionalProperties: true }, image: { type: "object", properties: { mimeType: { type: "string", enum: ["image/jpeg", "image/png", "image/webp"] }, base64: { type: "string" }, width: { type: "integer" }, height: { type: "integer" }, provenance:jsonSchema(ImageProvenanceSchema) } } } } }] : []),
+          ...(canRead && scopes.includes("wardrobe:write") ? [{ name: "create_garment", description: "Save one garment and optional image (requires images:read when image is supplied; clientMutationId must be a UUID) to the authenticated user's wardrobe. Optional payload.measurements: only verified actual finished-garment dimensions in cm, from an exact official product chart for the purchased size or owner-measured; omit unknown values; never use a body sizing chart or infer cm from pixels. Confident intake needs no review flag. Use optional payload.reviewIssues only for genuine wardrobe-relevant uncertainty (field, concrete reason, optional judgment/candidates/candidateDetails and genuine AI estimate only where actually provided, pending status). Unknown optional product metadata is not a review issue.", inputSchema: { type: "object", required: ["clientMutationId", "payload"], properties: { clientMutationId: { type: "string", format: "uuid" }, payload: createPayloadSchema, image: createImageSchema } } }] : []),
           ...uiMcpTools(scopes),
         ];
 }
@@ -56,9 +183,9 @@ export function registerPersonalAgentRoutes(
 ) {
   let service:AgentWeatherServiceLike|undefined=options.weather;
   const weather:AgentWeatherServiceLike={
-    today:(...args)=>(service??=new AgentWeatherService()).today(...args),
-    search:(...args)=>(service??=new AgentWeatherService()).search(...args),
-    set:(...args)=>(service??=new AgentWeatherService()).set(...args),
+    today:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).today(...args),
+    search:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).search(...args),
+    set:(...args)=>(service??=new AgentWeatherService({approvedOwnersOnly:grants.approvedOwnersOnly})).set(...args),
   };
   registerUiRoutes(app, grants, assets, weather);
   if (options.manageBySession !== false && session) {
@@ -154,7 +281,7 @@ export function registerPersonalAgentRoutes(
       return { jsonrpc: "2.0", id: rpc.id, result: { content, structuredContent: value, isError: false } };
     } catch (error) {
       if (error instanceof AssetApiError) return reply.code(error.statusCode).send({ jsonrpc: "2.0", id: rpcId(request.body), error: { code: -32000, message: error.statusCode >= 500 ? "Wardrobe image service temporarily unavailable" : error.message, ...(error.statusCode < 500 ? { data: { code: error.code } } : {}) } });
-      if (error instanceof WorkspaceApiError) return reply.code(error.statusCode).send({ jsonrpc: "2.0", id: rpcId(request.body), error: { code: -32000, message: error.message } });
+      if (error instanceof WorkspaceApiError) return reply.code(error.statusCode).send({ jsonrpc: "2.0", id: rpcId(request.body), error: { code: -32000, message: error.message, data: { code: error.code } } });
       if (error instanceof z.ZodError) return reply.code(400).send({ jsonrpc: "2.0", id: rpcId(request.body), error: { code: -32602, message: "Invalid request" } });
       return reply.code(500).send({ jsonrpc: "2.0", id: rpcId(request.body), error: { code: -32603, message: "Wardrobe service temporarily unavailable" } });
     }
@@ -175,83 +302,111 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
     requireScope(scopes, "wardrobe:read");
     requireScope(scopes, "wardrobe:write");
     const input = z.object({ clientMutationId: z.string().uuid(), payload: z.record(z.unknown()), image: ImageInputSchema.optional() }).parse(args);
-    // Reject an invalid or guessed measurement payload before preparing image
-    // assets or recording a mutation. The authoritative workspace also validates.
-    validateGarmentMeasurements(input.payload.measurements);
-    validateInitialGarmentReview(input.payload);
-    if(input.image?.provenance?.kind==="ai_generated_outfit")throw new WorkspaceApiError(422,"invalid_request","单品图不能标作AI套装");
-    const mutationId = deriveAgentMutationId(context.grantId, input.clientMutationId);
-    let preparedImage: { bytes: Buffer; digest: string; thumbnail: Buffer; thumbnailDigest: string; width: number; height: number; sourceWidth?: number; sourceHeight?: number } | undefined;
-    if (input.image) {
-      const bytes = Buffer.from(input.image.base64, "base64");
-      if (!bytes.length || bytes.length > 8 * 1024 * 1024) throw new WorkspaceApiError(422, "invalid_request", "图片大小必须在 8 MiB 以内");
-      let sourceFormat: string | undefined;
-      let sourceWidth: number | undefined;
-      let sourceHeight: number | undefined;
-      let thumbnailBytes: Buffer;
-      let thumbnailWidth: number;
-      let thumbnailHeight: number;
-      try {
-        const source = await sharp(bytes, { failOn: "error" }).metadata();
-        const result = await sharp(bytes, { failOn: "error" }).rotate().resize({ width: 480, height: 640, fit: "inside", withoutEnlargement: true }).webp({ quality: 78 }).toBuffer({ resolveWithObject: true });
-        sourceFormat = source.format;
-        sourceWidth = source.width;
-        sourceHeight = source.height;
-        thumbnailBytes = result.data;
-        thumbnailWidth = result.info.width;
-        thumbnailHeight = result.info.height;
-      } catch {
-        throw new WorkspaceApiError(422, "invalid_request", "无法读取这张图片，请改用 JPEG、PNG 或 WebP");
-      }
-      const expectedFormat = { "image/jpeg": "jpeg", "image/png": "png", "image/webp": "webp" }[input.image.mimeType];
-      if (sourceFormat !== expectedFormat) throw new WorkspaceApiError(422, "invalid_request", "图片内容与声明的类型不一致");
-      preparedImage = {
-        bytes,
-        digest: createHash("sha256").update(bytes).digest("hex"),
-        thumbnail: thumbnailBytes,
-        thumbnailDigest: createHash("sha256").update(thumbnailBytes).digest("hex"),
-        width: thumbnailWidth,
-        height: thumbnailHeight,
-        ...(sourceWidth ? { sourceWidth } : {}),
-        ...(sourceHeight ? { sourceHeight } : {}),
-      };
+    if (input.image) requireScope(scopes, "images:read");
+    assertSafeCreateGarmentPayload(input.payload);
+    const requiredScopes: AgentScope[] = input.image ? ["wardrobe:read", "wardrobe:write", "images:read"] : ["wardrobe:read", "wardrobe:write"];
+    const rawImageBytes = input.image ? Buffer.from(input.image.base64, "base64") : undefined;
+    if (rawImageBytes && (!rawImageBytes.length || rawImageBytes.length > 8 * 1024 * 1024)) {
+      throw new WorkspaceApiError(422, "invalid_request", "图片大小必须在 8 MiB 以内");
     }
+    const rawDigest = rawImageBytes ? createHash("sha256").update(rawImageBytes).digest("hex") : undefined;
+    const mutationId = deriveAgentMutationId(context.grantId, input.clientMutationId);
     const requestHash = createHash("sha256").update(canonicalJson({
       action: "createGarment",
       payload: input.payload,
-      image: input.image && preparedImage ? { fieldName: input.image.fieldName, mimeType: input.image.mimeType, sha256: preparedImage.digest,...(input.image.provenance?{provenance:input.image.provenance}:{}) } : null,
+      image: input.image && rawDigest ? { fieldName: input.image.fieldName, mimeType: input.image.mimeType, sha256: rawDigest, ...(input.image.provenance ? { provenance: input.image.provenance } : {}) } : null,
     })).digest("hex");
-    if (!await context.grants.recordMutation({ grantId: context.grantId, clientMutationId: input.clientMutationId, mutationId, requestHash })) {
-      throw new WorkspaceApiError(409, "conflict", "此 clientMutationId 已用于另一份衣物内容");
-    }
-    const existing = await context.command.mutationResult(context.userId, mutationId);
-    if (existing) return existing;
-    const deviceId = `agent:${context.grantId}`;
-    let assetMutations: Array<{ kind: "create_or_replace"; fieldName: string; temporaryAssetIds: string[] }> = [];
-    const commandPayload={...input.payload};
-    if (input.image && preparedImage) {
-      const session = await context.assets.createTemporarySession({ userId: context.userId, deviceId, clientMutationId: mutationId, entityType: "garment", slots: [
-        { fieldName: input.image.fieldName, variant: "original", sha256: preparedImage.digest, mimeType: input.image.mimeType, sizeBytes: preparedImage.bytes.length, ...(preparedImage.sourceWidth ? { width: preparedImage.sourceWidth } : {}), ...(preparedImage.sourceHeight ? { height: preparedImage.sourceHeight } : {}) },
-        { fieldName: input.image.fieldName, variant: "thumbnail", sha256: preparedImage.thumbnailDigest, mimeType: "image/webp", sizeBytes: preparedImage.thumbnail.length, width: preparedImage.width, height: preparedImage.height },
-      ] });
-      if (session.assets.length !== 2) throw new WorkspaceApiError(500, "server", "图片会话创建失败", true);
-      for (const imageAsset of session.assets) {
-        const variantBytes = imageAsset.variant === "thumbnail" ? preparedImage.thumbnail : preparedImage.bytes;
-        const variantMimeType = imageAsset.variant === "thumbnail" ? "image/webp" : input.image.mimeType;
-        await context.assets.uploadTemporary({ sessionId: session.sessionId, assetId: imageAsset.assetId, bytes: variantBytes, mimeType: variantMimeType, userId: context.userId, requestId: context.requestId });
+
+    // Check historical completed receipt BEFORE stricter new image parsing so
+    // valid legacy retries replay safely without re-uploading or failing.
+    const priorMutation = context.grants.getMutation ? await context.grants.getMutation(context.grantId, input.clientMutationId) : null;
+    if (priorMutation) {
+      if (priorMutation.requestHash !== requestHash) {
+        throw new WorkspaceApiError(409, "mutation_conflict", "此 clientMutationId 已用于另一份衣物内容");
       }
-      assetMutations = [{ kind: "create_or_replace", fieldName: input.image.fieldName, temporaryAssetIds: session.assets.map((asset) => asset.assetId) }];
-      if(input.image.provenance){
-        const original=session.assets.find(a=>a.variant==="original");
-        if(!original)throw new WorkspaceApiError(500,"server","图片原图槽缺失");
-        commandPayload.imageProvenanceByAssetId={[original.assetId]:input.image.provenance};
+      const replayed = await context.command.mutationResult(context.userId, priorMutation.mutationId);
+      if (replayed) {
+        const replayScopes: AgentScope[] = (input.image || entityHasImages(replayed.entity)) ? ["wardrobe:read", "wardrobe:write", "images:read"] : ["wardrobe:read", "wardrobe:write"];
+        if (!await context.grants.isActive(context.userId, context.grantId, replayScopes)) {
+          throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
+        }
+        return sanitizeLegacyResponse(replayed, scopes);
       }
     }
-    if (!await context.grants.isActive(context.userId, context.grantId, ["wardrobe:read", "wardrobe:write"])) {
+
+    // Reject invalid measurements, review metadata, or disallowed provenance
+    // before expensive image decoding or staging.
+    validateGarmentMeasurements(input.payload.measurements);
+    validateInitialGarmentReview(input.payload);
+    if (input.image?.provenance?.kind === "ai_generated_outfit") {
+      throw new WorkspaceApiError(422, "invalid_request", "单品图不能标作AI套装");
+    }
+    if (!await context.grants.isActive(context.userId, context.grantId, requiredScopes)) {
       throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
     }
-    const commandInput = WorkspaceCreateCommandSchema.parse({ clientMutationId: mutationId, payload: commandPayload, assetMutations });
-    return context.command.create({ resource: "garments", command: commandInput, userId: context.userId, deviceId, requestId: context.requestId });
+
+    const deviceId = `agent:${context.grantId}`;
+    let stagedSessionId: string | undefined;
+    try {
+      let assetMutations: Array<{ kind: "create_or_replace"; fieldName: string; temporaryAssetIds: string[] }> = [];
+      const commandPayload = { ...input.payload };
+      if (input.image) {
+        const prepared = await prepareUiImage({ mimeType: input.image.mimeType, base64: input.image.base64, provenance: input.image.provenance });
+        const session = await context.assets.createTemporarySession({ userId: context.userId, deviceId, clientMutationId: mutationId, entityType: "garment", slots: [
+          { fieldName: input.image.fieldName, variant: "original", sha256: prepared.digest, mimeType: input.image.mimeType, sizeBytes: prepared.bytes.length, width: prepared.width, height: prepared.height },
+          { fieldName: input.image.fieldName, variant: "thumbnail", sha256: prepared.thumbnailDigest, mimeType: "image/webp", sizeBytes: prepared.thumbnail.length, width: prepared.thumbWidth, height: prepared.thumbHeight },
+        ] });
+        stagedSessionId = session.sessionId;
+        if (session.assets.length !== 2) throw new WorkspaceApiError(500, "server", "图片会话创建失败", true);
+        for (const imageAsset of session.assets) {
+          const variantBytes = imageAsset.variant === "thumbnail" ? prepared.thumbnail : prepared.bytes;
+          const variantMimeType = imageAsset.variant === "thumbnail" ? "image/webp" : input.image.mimeType;
+          await context.assets.uploadTemporary({ sessionId: session.sessionId, assetId: imageAsset.assetId, bytes: variantBytes, mimeType: variantMimeType, userId: context.userId, requestId: context.requestId });
+        }
+        assetMutations = [{ kind: "create_or_replace", fieldName: input.image.fieldName, temporaryAssetIds: session.assets.map((asset) => asset.assetId) }];
+        if (input.image.provenance) {
+          const original = session.assets.find(a => a.variant === "original");
+          if (!original) throw new WorkspaceApiError(500, "server", "图片原图槽缺失");
+          commandPayload.imageProvenanceByAssetId = { [original.assetId]: input.image.provenance };
+        }
+      }
+      if (!await context.grants.recordMutation({ grantId: context.grantId, clientMutationId: input.clientMutationId, mutationId, requestHash })) {
+        throw new WorkspaceApiError(409, "mutation_conflict", "此 clientMutationId 已用于另一份衣物内容");
+      }
+      const existing = await context.command.mutationResult(context.userId, mutationId);
+      if (existing) {
+        const replayScopes: AgentScope[] = (input.image || entityHasImages(existing.entity)) ? ["wardrobe:read", "wardrobe:write", "images:read"] : ["wardrobe:read", "wardrobe:write"];
+        if (!await context.grants.isActive(context.userId, context.grantId, replayScopes)) {
+          throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
+        }
+        return sanitizeLegacyResponse(existing, scopes);
+      }
+      const commandInput = WorkspaceCreateCommandSchema.parse({ clientMutationId: mutationId, payload: commandPayload, assetMutations });
+      const result = context.grants.authorizeTransaction
+        ? await context.grants.authorizeTransaction(
+            { id: context.grantId, userId: context.userId },
+            true,
+            async tx => {
+              await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`legacy-create:${context.grantId}:${input.clientMutationId}`}, 0))`);
+              const txCommand = new WorkspaceCommandService(tx);
+              const alreadyCommitted = await txCommand.mutationResult(context.userId, mutationId);
+              if (alreadyCommitted) return alreadyCommitted;
+              return txCommand.create({ resource: "garments", command: commandInput, userId: context.userId, deviceId, requestId: context.requestId });
+            },
+            Boolean(input.image),
+          )
+        : await (async () => {
+            if (!await context.grants.isActive(context.userId, context.grantId, requiredScopes)) {
+              throw new WorkspaceApiError(401, "auth", "授权无效或已撤销");
+            }
+            return context.command.create({ resource: "garments", command: commandInput, userId: context.userId, deviceId, requestId: context.requestId });
+          })();
+      return sanitizeLegacyResponse(result, scopes);
+    } finally {
+      if (stagedSessionId && typeof context.assets.abandonTemporarySession === "function") {
+        await context.assets.abandonTemporarySession({ sessionId: stagedSessionId, userId: context.userId }).catch(() => {});
+      }
+    }
   }
   requireScope(scopes, "wardrobe:read");
   if (action === "getToday") {
@@ -262,10 +417,10 @@ async function runAction(action: string, args: Record<string, unknown>, scopes: 
     ]);
     return { date, plans: plans.items, wearEvents: wearEvents.items, syncVersion: Math.max(plans.serverRevision, wearEvents.serverRevision) };
   }
-  if (action === "listGarments") return context.query.list({ resource: "garments", userId: context.userId, ...ListArgsSchema.parse(args), requestId: context.requestId });
-  if (action === "getGarment") return context.query.detail({ resource: "garments", ...IdSchema.parse(args), userId: context.userId, requestId: context.requestId });
-  if (action === "listOutfits") return context.query.list({ resource: "outfits", userId: context.userId, limit: 100, requestId: context.requestId });
-  if (action === "getOutfit") return context.query.detail({ resource: "outfits", ...IdSchema.parse(args), userId: context.userId, requestId: context.requestId });
+  if (action === "listGarments") return sanitizeLegacyResponse(await context.query.list({ resource: "garments", userId: context.userId, ...ListArgsSchema.parse(args), requestId: context.requestId }), scopes);
+  if (action === "getGarment") return sanitizeLegacyResponse(await context.query.detail({ resource: "garments", ...IdSchema.parse(args), userId: context.userId, requestId: context.requestId }), scopes);
+  if (action === "listOutfits") return sanitizeLegacyResponse(await context.query.list({ resource: "outfits", userId: context.userId, limit: 100, requestId: context.requestId }), scopes);
+  if (action === "getOutfit") return sanitizeLegacyResponse(await context.query.detail({ resource: "outfits", ...IdSchema.parse(args), userId: context.userId, requestId: context.requestId }), scopes);
   throw new WorkspaceApiError(404, "not_found", "未知的 Muse 衣橱操作");
 }
 

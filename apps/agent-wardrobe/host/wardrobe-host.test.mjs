@@ -231,8 +231,8 @@ test('both private hosts forward the same personal grant', async () => {
 });
 
 
-test('only the two new explicitly registered image writes can carry a larger private JSON request',async()=>{
-  for(const action of ['appendGarmentImage','createOutfit']){
+test('all four explicitly registered image writes can carry a larger private JSON request',async()=>{
+  for(const action of ['appendGarmentImage','createOutfit','updateOutfit','createWishlistItem']){
     const {handler,calls}=fixture();
     const args={image:{mimeType:'image/png',base64:'a'.repeat(200000)}};
     const res=await handler(request(action,args));
@@ -243,4 +243,56 @@ test('only the two new explicitly registered image writes can carry a larger pri
   const huge={text:'a'.repeat(200000)};
   assert.equal((await handler(request('updateGarment',huge))).status,413);
   assert.equal(calls.length,0);
+});
+
+test('forwards weather location actions, expanded CALL_ID format, and safe numeric Retry-After on 429', async () => {
+  const validId = 'req.dot:1_' + 'x'.repeat(150);
+  assert.equal(validId.length, 160);
+  for (const action of ['searchWeatherLocations', 'listWeatherOverrides', 'setWeatherLocation', 'deletePackingList', 'updateImageProvenance']) {
+    const { handler, calls } = fixture();
+    const res = await handler(request(action, {}, {
+      body: JSON.stringify({ action, args: {}, actionCallId: validId }),
+    }));
+    assert.equal(res.status, 200);
+    assert.equal(calls.length, 1);
+    assert.equal(JSON.parse(calls[0].body).action, action);
+  }
+  const { handler: badIdHandler } = fixture();
+  assert.equal((await badIdHandler(request('getSyncVersion', {}, {
+    body: JSON.stringify({ action: 'getSyncVersion', args: {}, actionCallId: 'a'.repeat(161) }),
+  }))).status, 400);
+
+  const { handler: raOk } = fixture({
+    fetchImpl: async () => Response.json({ error: { code: 'rate_limited', message: 'busy' } }, { status: 429, headers: { 'Retry-After': '45' } }),
+  });
+  const resOk = await raOk(request('searchWeatherLocations', { q: '杭州' }));
+  assert.equal(resOk.status, 429);
+  assert.equal(resOk.headers.get('retry-after'), '45');
+
+  const { handler: raBad } = fixture({
+    fetchImpl: async () => Response.json({ error: { code: 'rate_limited', message: 'busy' } }, { status: 429, headers: { 'Retry-After': 'Wed, 21 Oct 2026 07:28:00 GMT' } }),
+  });
+  const resBad = await raBad(request('searchWeatherLocations', { q: '杭州' }));
+  assert.equal(resBad.status, 429);
+  assert.equal(resBad.headers.get('retry-after'), null);
+});
+
+test('distinguishes mutation_conflict, mutation_in_progress, precondition_failed and 429 rate_limited cleanly', async () => {
+  const cases = [
+    [409, { error: { code: 'mutation_conflict', message: 'internal detail' } }, 409, 'mutation_conflict', '同一个操作编号已用于不同内容，请更换后重试'],
+    [409, { error: { code: 'mutation_in_progress', message: 'internal detail' } }, 409, 'mutation_in_progress', '操作尚未完成，请稍后重试'],
+    [409, { error: { code: 'precondition_failed', message: '请先取消实际穿着，再删除计划' } }, 409, 'precondition_failed', '请先取消实际穿着，再删除计划'],
+    [409, { error: { code: 'precondition_failed', message: 'raw upstream internal detail' } }, 409, 'precondition_failed', '当前状态不允许此操作，请先调整后重试'],
+    [409, { error: { code: 'precondition_failed', message: 'raw upstream leak ' + token } }, 502, 'server', '衣橱服务暂不可用，请稍后重试'],
+    [429, { error: { code: 'rate_limited', message: 'upstream limit' } }, 429, 'rate_limited', '请求过于频繁，请稍后重试'],
+  ];
+  for (const [upStatus, upBody, expStatus, expCode, expMsg] of cases) {
+    const { handler } = fixture({ fetchImpl: async () => Response.json(upBody, { status: upStatus }) });
+    const res = await handler(request('removePlan', { planId: 'p', expectedRevision: 1, clientMutationId: 'c1' }));
+    assert.equal(res.status, expStatus);
+    const body = await res.json();
+    assert.equal(body.error.code, expCode);
+    assert.equal(body.error.message, expMsg);
+    assert.ok(!JSON.stringify(body).includes(token));
+  }
 });

@@ -1,37 +1,25 @@
 # Muse 衣橱服务端连接
 
-衣橱 API 使用个人授权令牌决定用户归属。Muse 空间每个用户建立一份独立授权。服务端仅保存 SHA-256 摘要，创建响应只交付一次令牌。令牌不写进浏览器、本地存储、日志、URL 或代码仓库。
+> **当前生产链路**：`Muse Agent（自定义连接器 MCP / Token）↔ 权威后端（services/wardrobe-api，token-only）↔ 投影缓存 / outbox ↔ Muse Space 页面`。仓库内 `host/wardrobe-host.mjs` 定位为同源参考桥接层；生产升级须保全既有投影缓存与 `outbox` 中的 `pending` / `conflict` / `failed` 记录。
 
-## 创建和撤销授权
+衣橱 API 使用个人授权令牌决定用户归属。服务端仅保存 SHA-256 摘要，令牌不写进浏览器、本地存储、日志、URL 或代码仓库。
 
-先由用户本人通过既有 Wardora 登录取得短时访问令牌。用该访问令牌调用：
+## 创建与撤销授权
 
-```http
-POST https://api.zhengfangapps.cloud/api/agent/grants
-Authorization: Bearer <用户访问令牌>
-Content-Type: application/json
+生产环境运行在 `token-only` 模式，公开注册与 HTTP `/api/agent/grants` 管理端点默认关闭；由管理员通过服务器 SSH CLI 按 `docs/PRIVATE_AGENT_OWNER_ADMIN.md` 为已批准 owner 签发个人 Token（格式 `wdr_personal_...`），同一人 Muse / Dot 可共用同一 Token 与权威数据。
 
-{"client":"muse","label":"Muse 衣橱","scopes":["wardrobe:read","wardrobe:write","images:read"]}
-```
+每份授权都必须包含 `wardrobe:read`，按需授予：
+- `wardrobe:read`：读取衣物、套装、天气与同步版本（只读授权可见工具见 `skills/wardora/references/tool-cheatsheet.md`）。
+- `wardrobe:write`：允许写入业务记录，包括**纯文字**创建套装/种草与天气位置设置。
+- `images:read`：允许读取图片字节、上传/追加图片、设主图、删图及读写受保护图像来源字段。
 
-响应为 `201`，包含授权 ID、权限范围和只出现本次的 `accessToken`。将令牌直接写入 Muse 空间的服务端密钥存储。Muse 页面的所有请求由空间服务器代发。
+## React 页面 actions（现代入口）
 
-用户可以用 `GET /api/agent/grants` 查看自己的授权。使用 `DELETE /api/agent/grants/{id}` 撤销单项授权。路由需要用户本人有效的 Wardora 访问令牌，且只允许修改自己的授权。
-
-每份授权都必须包含 `wardrobe:read`。建议权限范围：
-
-- `wardrobe:read` 读取衣物、套装和同步版本。
-- `wardrobe:write` 允许通过 MCP 工具建立衣物。
-- `images:read` 允许读取已归属该用户衣物的原图或缩略图。
-
-## React 页面 actions（新入口；不是原始 MCP）
-
-- 保留现有客户端 `createRemoteSource("muse", "./actions")`。由身份可信的宿主在服务端运行 [同源适配器](host/README.md)，将页面请求转发至 `POST /api/agent/ui/actions`，图片走同源 `wardrobe-assets/{resource}/{entityId}/{assetId}/{variant}`。不要把页面直接连到下面的旧接口：旧接口返回原始工作区实体，页面需要扁平视图。
-- 成功均为 `{data}`，失败为 `{error:{code,message,current?}}`。向请求体伪造 userId 不被接受；授权决定衣橱，页面身份和每份授权的绑定由宿主负责。
-- 支持13个查询：`getConnectionStatus/getSyncVersion/getToday/listGarments/getGarment/listLocations/listOutfits/getOutfit/listPlans/listPackingLists/getPackingList/listWishlist/getWishlistItem`。日期用上海时区，未采集真实天气或实际推送时显示空态，不伪造推送。图片 URL 每次都要授权，不是可分享的永久公开链接。
-- 支持15个写操作：`updateGarment/deleteGarment/setPrimaryImage/deleteGarmentImage/adoptRecommendation/markWorn/cancelWorn/swapBackup/removePlan/togglePackingItem/updateOutfit/deleteOutfit/updateWishlistItem/setWishlistStatus/deleteWishlistItem`。已确认穿着的计划须先取消确认才可删除；不安全或归属不明确的历史穿着操作会返回冲突而不是级联破坏历史。
-- 同一授权内，同一 `clientMutationId` 和同一内容重放原回执；改内容复用该编号拒绝。数据库更改和回执同一事务提交，恢复网络后用同一编号重试。旧版本写入拒绝并要求刷新。图片只读当前用户、当前可见实体、列入该实体元数据的绑定。
-- `saveConnectionToken` **不是**衣橱业务后端 action；只有宿主提供私有账号绑定校验和真正的安全存储时才能启用。正式部署须先升级数据库迁移0029；没有目标 Muse 宿主身份接口与密钥存储实测之前，不能称正式 Muse 已接通。
+- 客户端使用 `createRemoteSource("muse", "./actions")`；同源参考适配器见 [host/wardrobe-host.mjs](host/wardrobe-host.mjs) 与 [host/README.md](host/README.md)，转发至 `POST /api/agent/ui/actions`，图片走 `wardrobe-assets/{resource}/{entityId}/{assetId}/{variant}`。
+- 现代 HTTP 入口支持 **38 个 UI + 天气 actions**（15 只读 + 23 写入，另有 MCP 专属图片分块工具 `getWardrobeImage` 与 3 个兼容 `snake_case` 工具，合计 **42 个 MCP 工具**）；完整签名与权限矩阵见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md) 与 `docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json`。
+- 成功均为 `{data}`，失败为 `{error:{code,message,current?}}`，区分 `revision_conflict`、`mutation_conflict`、`mutation_in_progress`、`precondition_failed`、`rate_limited`（429 + 安全 `Retry-After`）。
+- `create_garment` 已原地加固：保留 `snake_case` 与历史回执命名空间 `muse:createGarment:v1:...`，统一走严格 `prepareUiImage`、事务内授权校验并动态校验 `images:read`。
+- 历史迁移已至 `0032_weather_exact_date_overrides.sql`（单日天气城市独立覆盖）。
 
 ## 旧版 Agent 原始接口（兼容保留，非页面接口）
 
@@ -50,7 +38,7 @@ Content-Type: application/json
 
 ## 远程 MCP
 
-远程端点为 `https://api.zhengfangapps.cloud/wardrobe/mcp`。使用 Streamable HTTP JSON-RPC。支持初始化、ping、tools/list、tools/call 与已完成通知。只读授权显示 `list_garments`、`get_garment`；带 `wardrobe:write` 的授权也会显示 `create_garment`。图片可以随 create_garment 调用传入 Base64，最大 8 MiB。get_garment 会在含 images:read 权限时返回衣物图片内容。MCP 客户端在用户自己的安全凭据库中保存授权令牌。
+远程端点为 `https://api.zhengfangapps.cloud/wardrobe/mcp`，使用 Streamable HTTP JSON-RPC 2.0。支持 `initialize`、`ping`、`tools/list`、`tools/call`。当前共 **42 个工具**（3 个兼容 `snake_case` + 38 个现代 UI/天气工具 + MCP 专属 `getWardrobeImage`）；动态权限下纯文字创建/编辑套装与种草无需 `images:read`，涉及图像读取/上传/主图/来源字段需额外 `images:read`。精确列表见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md)。
 
 ## 联调验收
 

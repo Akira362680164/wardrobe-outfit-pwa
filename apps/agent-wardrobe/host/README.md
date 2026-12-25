@@ -54,9 +54,10 @@ async function privateHandler(request) {
 
 ## 隔离与验收
 
-- POST 必须有严格相同 Origin，附有 Sec-Fetch-Site 时必须为 same-origin；JSON 体受限 128 KiB；仅接受显式 UI action 名称。
+- POST 必须有严格相同 Origin，附有 Sec-Fetch-Site 时必须为 same-origin；普通 JSON 请求体受限 128 KiB，`appendGarmentImage` / `createOutfit` / `updateOutfit` / `createWishlistItem` 四项图片写动作受限 12 MiB（`UPLOAD_REQUEST_LIMIT`）；仅接受显式登记的 38 个 UI action 名称（15 读：`getConnectionStatus` / `getSyncVersion` / `getToday` / `listGarments` / `getGarment` / `listLocations` / `listOutfits` / `getOutfit` / `listPlans` / `listPackingLists` / `getPackingList` / `listWishlist` / `getWishlistItem` / `searchWeatherLocations` / `listWeatherOverrides`；23 写：15 项常规写 + 3 项图片写 + `upsertPackingList` / `deletePackingList` / `updateImageProvenance` / `setDailyRecommendations` / `setWeatherLocation`）。
+- 调用 ID `actionCallId` 校验与后端一致：`/^[A-Za-z0-9._:-]{1,160}$/`。
 - 图片只允许当前宿主认证通过、固定实体类型和 UUID 的 GET，向后端保留 resource/entityId/assetId/variant；不发含密钥的 URL，也不提供公开图床。禁止跨站 Fetch、SVG/HTML 等不支持 MIME，禁止上游跳转，浏览器响应为 private/no-store、nosniff、same-origin CORP。
-- API 与图片请求不转发浏览器 Cookie、Authorization 或任意 URL/请求头。上游错误不反射堆栈、令牌或任意错误字符串；状态映射 401/403、404、409（当前版本）、400/422、5xx；网络故障 502。
+- API 与图片请求不转发浏览器 Cookie、Authorization 或任意 URL/请求头。上游错误不反射堆栈、令牌或任意错误字符串；状态映射 401/403、404、409（明确区分 `revision_conflict`、`mutation_conflict`、`mutation_in_progress`、`precondition_failed`）、400/422、429（透传整数秒 `Retry-After`）、5xx；网络故障 502。
 - 宿主须确认 HTTPS 页面、同源相对 URL、实际平台身份验证与账号绑定、浏览器网络层不泄漏 Authorization、遗失/撤销 Grant 的处理。测试成功前不得部署正式空间。
 
 本目录运行 `node --test host/wardrobe-host.test.mjs`（在 apps/agent-wardrobe 下），覆盖固定 HTTPS 目标、用户/安装隔离、伪造身份、CSRF、动作名单、版本冲突、图片类型/跨站限制、凭据受控保存和断连接。该组为 Fetch 层单元测试，不能代替实际数据库/平台验收；本机实际数据库集成另执行。

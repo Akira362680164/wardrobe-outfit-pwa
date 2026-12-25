@@ -13,7 +13,10 @@ type FingerprintInput = RecommendationEngineInputV2 & {
 export function recommendationInputFingerprint(input: FingerprintInput): string {
   const generic = input.resolvedContext.contextMode !== "forecast";
   const weather = { ...input.dateContextInput.weatherEvidence } as Record<string, unknown>;
-  if (generic) delete weather.weatherUpdatedAt;
+  if (generic) {
+    delete weather.weatherUpdatedAt;
+    delete weather.weatherTimestampSource;
+  }
   delete weather.summary;
   const normalized = {
     algorithmVersion: input.algorithmVersion ?? RECOMMENDATION_ALGORITHM_VERSION_V3,

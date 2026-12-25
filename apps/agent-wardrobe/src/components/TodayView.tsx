@@ -27,6 +27,7 @@ import {
   type MutationAttempt,
   type TodayDraft,
 } from '../utils/todayDraft';
+import { readClosetPages } from '../utils/closetCounts';
 import { pickPrimaryImage } from '../utils/collageLayout';
 import {addAuthorityDays} from "../utils/weatherForecast";
 import {WeatherForecastCards} from "./WeatherForecastCards";
@@ -93,7 +94,7 @@ export function TodayView({
 
   const garmentsQuery = useQuery({
     queryKey: ['garments', 'all-index'],
-    queryFn: () => dataSource.listGarments({ limit: 200 }),
+    queryFn: () => readClosetPages(dataSource),
   });
 
   const garmentMap = useMemo(() => {
@@ -422,7 +423,7 @@ export function TodayView({
 
       </div>
 
-      <WeatherForecastCards today={today} readAt={todayQuery.dataUpdatedAt}/>
+      <WeatherForecastCards today={today} readAt={todayQuery.dataUpdatedAt} onDisconnected={onDisconnected}/>
       <div className="segmented today-plan-tabs" role="tablist" aria-label="穿搭日期">
         <button type="button" role="tab" aria-selected={planDay==="today"} className={'seg-btn '+(planDay==="today"?'active':'')} onClick={()=>setPlanDay("today")}>今日穿搭</button>
         <button type="button" role="tab" aria-selected={planDay==="tomorrow"} className={'seg-btn '+(planDay==="tomorrow"?'active':'')} disabled={Boolean(pendingKey||sheetOpen||hasDirtyDraft||adoptError)} onClick={()=>setPlanDay("tomorrow")}>明日穿搭</button>

@@ -1,0 +1,10 @@
+{
+  "name": "wardora-dot-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:dot": "npm --prefix ../agent-wardrobe run build:dot && node scripts/build-worker.mjs",
+    "build": "npm run build:dot",
+    "test": "node --test tests/worker.test.mjs"
+  }
+}

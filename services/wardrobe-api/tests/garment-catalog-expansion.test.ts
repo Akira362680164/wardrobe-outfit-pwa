@@ -1,5 +1,6 @@
 import {describe,expect,it} from "vitest";
-import {COLOR_HUE_GROUPS,COLOR_OPTIONS,getColorHueFamily,normalizeSubcategoryForCategory} from "@wardrobe/domain-catalog";
+import {COLOR_ALIAS_MAP,COLOR_HUE_GROUPS,COLOR_OPTIONS,getColorHueFamily,normalizeSubcategoryForCategory} from "@wardrobe/domain-catalog";
+import {WISHLIST_FIELDS_INHERITED_FROM_GARMENT} from "../src/workspace/wishlist-inheritance.js";
 import {normalizeGarmentPayload} from "../src/workspace/payload-normalizer.js";
 import {projectGarment,UI_READ_ARGS} from "../src/agent/ui-read.js";
 import {UI_WRITE_ARGS} from "../src/agent/ui-write.js";
@@ -22,5 +23,11 @@ describe("expanded wardrobe catalog",()=>{
   expect(UI_WRITE_ARGS.updateGarment.safeParse({id:base.id,expectedRevision:1,clientMutationId:"catalog",patch:{productColorCode:null}}).success).toBe(true);
   expect(UI_READ_ARGS.listGarments.safeParse({filter:{subcategory:"hardshell",colorFamily:"blue"}}).success).toBe(true);
   expect(UI_READ_ARGS.listGarments.safeParse({filter:{colorFamily:"arbitrary"}}).success).toBe(false);
+ });
+ it("keeps canonical shade aliases conflict-free and inherits official color metadata on wishlist undo",()=>{
+  expect(COLOR_ALIAS_MAP).not.toHaveProperty("浅灰");
+  expect(COLOR_ALIAS_MAP).not.toHaveProperty("宝蓝");
+  expect(WISHLIST_FIELDS_INHERITED_FROM_GARMENT).toContain("productColorName");
+  expect(WISHLIST_FIELDS_INHERITED_FROM_GARMENT).toContain("productColorCode");
  });
 });

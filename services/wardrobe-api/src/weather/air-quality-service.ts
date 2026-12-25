@@ -3,6 +3,7 @@ import type { AirQualityKind, AirQualityPayload, AirQualityIndex, AirQualityRow 
 import type { QWeatherProviderLike } from "./qweather-provider.js";
 
 const TTL=60*60_000, STALE=3*60*60_000, NEGATIVE_TTL=5*60_000, MAX_ENTRIES=128,MAX_INFLIGHT=32;
+const CHINA_TIMEZONES=new Set(["Asia/Shanghai","Asia/Urumqi","Asia/Chongqing","Asia/Harbin","Asia/Kashgar"]);
 export type AirQualityStatus="available"|"provider_unavailable"|"insufficient_evidence"|"forecast_out_of_range"|"locationless";
 type CacheEntry={value?:AirQualityPayload;fetchedAt?:number;localDate?:string;retryAt?:number};
 const day=(d:Date,tz:string)=>new Intl.DateTimeFormat("en-CA",{timeZone:tz,year:"numeric",month:"2-digit",day:"2-digit"}).format(d);
@@ -30,7 +31,7 @@ function chooseIndex(indexes:AirQualityIndex[],timezone:string):AirQualityIndex|
    return undefined;
  }
 
- return indexes.length===1&&timezone!=="Asia/Shanghai"?indexes[0]:undefined;
+ return indexes.length===1&&!CHINA_TIMEZONES.has(timezone)?indexes[0]:undefined;
 }
 function exactDaily(rows:AirQualityRow[],date:string,tz:string){
  const matching=rows.filter(r=>{

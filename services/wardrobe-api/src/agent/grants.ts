@@ -95,15 +95,47 @@ export class PersonalAgentGrantService {
     return row?.requestHash === input.requestHash;
   }
 
+  async getMutation(grantId: string, clientMutationId: string): Promise<{ mutationId: string; requestHash: string } | null> {
+    const [row] = await this.db().select({
+      mutationId: personalAgentMutations.mutationId,
+      requestHash: personalAgentMutations.requestHash,
+    }).from(personalAgentMutations)
+      .where(and(
+        eq(personalAgentMutations.grantId, grantId),
+        eq(personalAgentMutations.clientMutationId, clientMutationId),
+      )).limit(1);
+    return row ?? null;
+  }
+
+  get approvedOwnersOnly(): boolean {
+    return this.options.approvedOwnersOnly === true;
+  }
+
+  async authorizeTransaction<T>(
+    identity: Pick<PersonalAgentGrant, "id" | "userId">,
+    write: boolean,
+    fn: (tx: NodePgDatabase<typeof schema>, scopes: string[]) => Promise<T>,
+    requireImages = false,
+  ) {
+    return this.db().transaction(async tx =>
+      fn(tx, await authorizeInTransaction(tx, identity, write, {
+        approvedOwnersOnly: this.options.approvedOwnersOnly === true,
+        requireImages,
+      })));
+  }
+
   async uiRead<T>(identity: Pick<PersonalAgentGrant, "id" | "userId">,
     read: (db: NodePgDatabase<typeof schema>, scopes: string[]) => Promise<T>) {
-    return this.db().transaction(async tx => read(tx, await authorizeInTransaction(tx, identity, false)),
-      { isolationLevel: "repeatable read", accessMode: "read only" });
+    return this.db().transaction(async tx => read(tx, await authorizeInTransaction(tx, identity, false, {
+      approvedOwnersOnly: this.options.approvedOwnersOnly === true,
+    })), { isolationLevel: "repeatable read", accessMode: "read only" });
   }
 
   async uiWrite(identity: PersonalAgentGrant, action: string, args: Record<string, unknown>, clientId: string,
-    apply: Parameters<typeof runUiMutation>[5],requireImages=false) {
-    return runUiMutation(this.db(), identity, action, args, clientId, apply,requireImages);
+    apply: Parameters<typeof runUiMutation>[5], requireImages = false) {
+    return runUiMutation(this.db(), identity, action, args, clientId, apply, requireImages, {
+      approvedOwnersOnly: this.options.approvedOwnersOnly === true,
+    });
   }
 
   private db(): NodePgDatabase<typeof schema> { return this.injectedDb ?? getDb(); }

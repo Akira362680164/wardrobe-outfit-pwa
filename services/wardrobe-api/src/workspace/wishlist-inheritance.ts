@@ -12,6 +12,8 @@ export const WISHLIST_FIELDS_INHERITED_FROM_GARMENT = [
   "category",
   "subcategory",
   "colors",
+  "productColorName",
+  "productColorCode",
   "seasons",
   "styles",
   "formality",

@@ -31,6 +31,9 @@ export interface WeatherCacheResult<T> extends ProviderResult<T> {
   expiresAt: string;
   staleUntil: string;
 }
+export interface WeatherCacheGetOptions {
+  expectedSourceVersion?: "v1";
+}
 
 export class WeatherUnavailableError extends Error {
   readonly code = "weather_unavailable";
@@ -40,14 +43,15 @@ export class WeatherUnavailableError extends Error {
 export class WeatherCacheService {
   constructor(private readonly repository: WeatherCacheRepositoryLike, private readonly clock: () => Date = () => new Date()) {}
 
-  async get<T>(key: WeatherCacheKey, targetTimezone: string, loader: () => Promise<ProviderResult<T>>): Promise<WeatherCacheResult<T>> {
+  async get<T>(key: WeatherCacheKey, targetTimezone: string, loader: () => Promise<ProviderResult<T>>, options?: WeatherCacheGetOptions): Promise<WeatherCacheResult<T>> {
     const now = this.clock();
+    const expectedSourceVersion = options?.expectedSourceVersion;
     const first = validateStored(key, await this.repository.read(key));
-    if (isFresh(first, key.endpoint, targetTimezone, now)) return result(first!, "fresh") as WeatherCacheResult<T>;
+    if (isFresh(first, key.endpoint, targetTimezone, now, expectedSourceVersion)) return result(first!, "fresh") as WeatherCacheResult<T>;
     return this.repository.withSingleFlight(key, async () => {
       const lockedNow = this.clock();
       const cached = validateStored(key, await this.repository.read(key));
-      if (isFresh(cached, key.endpoint, targetTimezone, lockedNow)) return result(cached!, "fresh") as WeatherCacheResult<T>;
+      if (isFresh(cached, key.endpoint, targetTimezone, lockedNow, expectedSourceVersion)) return result(cached!, "fresh") as WeatherCacheResult<T>;
       const negative = await this.repository.readNegative(key);
       if (negative && negative.retryAt > lockedNow) {
         if (isStale(cached, lockedNow)) return result(cached!, "stale") as WeatherCacheResult<T>;
@@ -72,8 +76,10 @@ export class WeatherCacheService {
         return result(validated, "fresh") as WeatherCacheResult<T>;
       } catch (error) {
         const providerError = error instanceof QWeatherProviderError ? error : new QWeatherProviderError("upstream_unavailable");
-        if (["rate_limited", "timeout", "upstream_unavailable"].includes(providerError.code) || (key.endpoint === "hourly" && ["auth_failed","invalid_response","unconfigured","disabled"].includes(providerError.code))) {
-          const seconds = Math.min(300, Math.max(30, providerError.retryAfterSeconds ?? (key.endpoint === "hourly" ? 300 : 60)));
+        const isConfigOrParseError = ["auth_failed", "invalid_response", "unconfigured", "disabled"].includes(providerError.code);
+        if (["rate_limited", "timeout", "upstream_unavailable"].includes(providerError.code) || isConfigOrParseError) {
+          const defaultSeconds = isConfigOrParseError ? 300 : 60;
+          const seconds = Math.min(300, Math.max(30, providerError.retryAfterSeconds ?? defaultSeconds));
           await this.repository.writeNegative(key, { code: providerError.code, retryAt: new Date(lockedNow.getTime() + seconds * 1000) });
         }
         if (isStale(cached, lockedNow)) return result(cached!, "stale") as WeatherCacheResult<T>;
@@ -83,8 +89,14 @@ export class WeatherCacheService {
   }
 }
 
-function isFresh(value: WeatherCacheStored | null, endpoint: WeatherEndpoint, timezone: string, now: Date) {
+function matchesExpectedSourceVersion(payload: unknown, expected?: "v1") {
+  if (!expected) return true;
+  if (Array.isArray(payload)) return payload.length > 0 && payload.every((item) => Boolean(item && typeof item === "object" && (item as Record<string, unknown>).sourceVersion === expected));
+  return Boolean(payload && typeof payload === "object" && (payload as Record<string, unknown>).sourceVersion === expected);
+}
+function isFresh(value: WeatherCacheStored | null, endpoint: WeatherEndpoint, timezone: string, now: Date, expectedSourceVersion?: "v1") {
   if (!value || value.expiresAt <= now) return false;
+  if (!matchesExpectedSourceVersion(value.payload, expectedSourceVersion)) return false;
   return endpoint !== "daily" || value.targetLocalDate === localDate(now, timezone);
 }
 function isStale(value: WeatherCacheStored | null, now: Date) { return Boolean(value && value.staleUntil > now); }

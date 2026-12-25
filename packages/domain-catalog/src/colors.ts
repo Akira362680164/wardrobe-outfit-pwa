@@ -26,14 +26,14 @@ export const COLOR_CATALOG: readonly ColorCatalogEntry[] = [
   // common · 中性常用
   { value: "黑", swatch: "#1D2228", family: "common", aliases: ["黑色", "纯黑", "墨黑"] },
   { value: "白", swatch: "#F8FAFC", border: "rgba(29,34,40,0.26)", family: "common", aliases: ["白色", "纯白", "雪白"], description: "纯净中性白。" },
-  { value: "灰", swatch: "#9CA3AF", family: "common", aliases: ["灰色", "中灰", "浅灰"], description: "中等明度灰。" },
+  { value: "灰", swatch: "#9CA3AF", family: "common", aliases: ["灰色", "中灰"], description: "中等明度灰。" },
   // common · 米/卡其
   { value: "米白", swatch: "#F3EEE3", border: "rgba(29,34,40,0.18)", family: "common", aliases: ["米白色", "奶油白", "象牙白", "燕麦白"], description: "接近白色，带轻微暖黄或奶油倾向。" },
   { value: "米", swatch: "#E6D5B8", border: "rgba(29,34,40,0.16)", family: "common", aliases: ["米色", "浅米色", "奶油色"], description: "浅暖中性色，比米白明显更深。" },
   { value: "卡其", swatch: "#B7A477", family: "common", aliases: ["卡其色", "浅卡其", "深卡其", "沙色"], description: "黄灰或土灰倾向，不等于米色和棕色。" },
   // common · 棕/蓝/绿/红/粉
   { value: "棕", swatch: "#87583E", family: "common", aliases: ["棕色", "褐色", "茶棕"], description: "标准中深棕。" },
-  { value: "蓝", swatch: "#355C7D", family: "common", aliases: ["蓝色", "宝蓝", "钴蓝"], description: "普通中等明度蓝。" },
+  { value: "蓝", swatch: "#355C7D", family: "common", aliases: ["蓝色", "钴蓝"], description: "普通中等明度蓝。" },
   { value: "牛仔蓝", swatch: "#3F6F9F", family: "common", aliases: ["牛仔蓝色", "丹宁蓝", "水洗蓝"], description: "典型丹宁灰蓝，仅用于明显牛仔面料或典型牛仔蓝。" },
   { value: "绿", swatch: "#5F7058", family: "common", aliases: ["绿色", "正绿", "翠绿"], description: "普通绿色。" },
   { value: "红", swatch: "#B84A45", family: "common", aliases: ["红色", "正红", "大红"] },
@@ -232,6 +232,8 @@ function assertCatalogInvariants(): void {
       throw new Error(`ColorCatalog: duplicate value "${entry.value}"`);
     }
     seenValues.add(entry.value);
+  }
+  for (const entry of COLOR_CATALOG) {
     for (const alias of entry.aliases) {
       if (seenAliases.has(alias)) {
         throw new Error(`ColorCatalog: duplicate alias "${alias}"`);

@@ -629,6 +629,7 @@ async function markOutfitWearTransaction(
     await appendChange(tx, input.userId, "garment", garment.id, "update", garment.revision + 1, nextPayload);
   }
 
+  const wornGarmentIds = wornGarments.map((g) => g.id);
   const plans = await tx.select().from(planTable).where(and(eq(planTable.userId, input.userId), isNull(planTable.deletedAt))) as any[];
   const sameDay = plans.filter((row) => String(asRecord(row.payload).date ?? "") === dateKey);
   const alreadyWorn = sameDay.find((row) => {
@@ -655,6 +656,7 @@ async function markOutfitWearTransaction(
       }
       const nextPayload = {
         ...payload, status: "worn", wornDateLinked: dateKey, actualOutfitId: canonicalOutfitId,
+        actualGarmentIds: wornGarmentIds,
         wearOrigin: "planned_confirmed", plannedBeforeWorn: true, isPrimaryActual: wantsPrimaryActual, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: planned.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: canonicalOutfitId, updatedAt: now }).where(eq(planTable.id, planned.id));
@@ -663,6 +665,7 @@ async function markOutfitWearTransaction(
       const planId = randomUUID();
       const payload = {
         date: dateKey, outfitId: canonicalOutfitId, actualOutfitId: canonicalOutfitId,
+        actualGarmentIds: wornGarmentIds,
         status: "worn", wornDateLinked: dateKey, wearOrigin: "manual_actual", plannedBeforeWorn: false,
         isPrimaryActual: !sameDay.some((row) => asRecord(row.payload).status === "worn"), createdAt: now.toISOString(), updatedAt: now.toISOString(),
       };
@@ -711,13 +714,19 @@ async function cancelOutfitWearTransaction(
     const payload = asRecord(row.payload);
     return payload.status === "worn" && (payload.outfitId === canonicalOutfitId || payload.actualOutfitId === canonicalOutfitId);
   });
+  const events = await tx.select().from(wearTable).where(and(eq(wearTable.userId, input.userId), isNull(wearTable.deletedAt))) as any[];
+  const matchingEvents = events.filter((row) => asRecord(row.payload).sourceOutfitId === input.entityId && String(asRecord(row.payload).wornAt).slice(0, 10) === dateKey);
+  const snapshotGarmentIds = new Set<string>([
+    ...cancelledPlans.flatMap((plan) => stringList(asRecord(plan.payload).actualGarmentIds)),
+    ...matchingEvents.flatMap((row) => typeof asRecord(row.payload).garmentId === "string" ? [String(asRecord(row.payload).garmentId)] : []),
+  ]);
   for (const plan of cancelledPlans) {
     const payload = asRecord(plan.payload);
     if (payload.wearOrigin === "planned_confirmed" || payload.plannedBeforeWorn) {
       const hasOtherPrimary = sameDay.some((row) => row.id !== plan.id && asRecord(row.payload).status === "planned" && asRecord(row.payload).isPrimary);
       const nextPayload = {
         ...payload, status: "planned", isPrimary: !hasOtherPrimary, wornDateLinked: undefined,
-        actualOutfitId: undefined, wearOrigin: undefined, plannedBeforeWorn: undefined, isPrimaryActual: undefined, updatedAt: now.toISOString(),
+        actualOutfitId: undefined, actualGarmentIds: undefined, wearOrigin: undefined, plannedBeforeWorn: undefined, isPrimaryActual: undefined, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: plan.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: null, updatedAt: now }).where(eq(planTable.id, plan.id));
       await appendChange(tx, input.userId, "outfitPlan", plan.id, "update", plan.revision + 1, nextPayload);
@@ -744,7 +753,10 @@ async function cancelOutfitWearTransaction(
   const garments = await tx.select().from(garmentTable).where(and(eq(garmentTable.userId, input.userId), isNull(garmentTable.deletedAt))) as any[];
   for (const garment of garments) {
     const payload = asRecord(garment.payload);
-    if (!outfitContainsGarment(outfitPayload,garment) || otherDirectGarmentIds.has(garment.id) ||
+    const belongedToCancelled = snapshotGarmentIds.size > 0
+      ? snapshotGarmentIds.has(garment.id)
+      : outfitContainsGarment(outfitPayload, garment);
+    if (!belongedToCancelled || otherDirectGarmentIds.has(garment.id) ||
         otherOutfits.some(o=>outfitContainsGarment(asRecord(o.payload),garment))) continue;
     const nextPayload = normalizeGarmentPayload({ ...payload, wornDates: removeDate(payload.wornDates, dateKey), updatedAt: now.toISOString() });
     await tx.update(garmentTable).set({ revision: garment.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, updatedAt: now }).where(eq(garmentTable.id, garment.id));
@@ -762,8 +774,7 @@ async function cancelOutfitWearTransaction(
     await appendChange(tx, input.userId, "outfitPlan", plan.id, "update", plan.revision + 1, nextPayload);
   }
 
-  const events = await tx.select().from(wearTable).where(and(eq(wearTable.userId, input.userId), isNull(wearTable.deletedAt))) as any[];
-  for (const event of events.filter((row) => asRecord(row.payload).sourceOutfitId === input.entityId && String(asRecord(row.payload).wornAt).slice(0, 10) === dateKey)) {
+  for (const event of matchingEvents) {
     await tx.update(wearTable).set({ revision: event.revision + 1, deletedAt: now, updatedAt: now }).where(eq(wearTable.id, event.id));
     await appendChange(tx, input.userId, "wearEvent", event.id, "delete", event.revision + 1, {});
   }

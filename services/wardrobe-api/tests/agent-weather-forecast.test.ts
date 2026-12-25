@@ -119,4 +119,39 @@ describe("hourly target-city timezone boundaries",()=>{
   expect(rows.some(h=>h.localTime==="02:00")).toBe(false);
   expect(rows.find(h=>h.localTime==="07:00")).toMatchObject({time:"2026-03-08T11:00:00.000Z"});
  });
+
+ it("omits updatedAt/currentUpdatedAt/hourlyUpdatedAt for all-v1 responses while preserving fetchedAt and observedAt without 1970 sentinel",async()=>{
+  const resolver={resolve:async(userId:string,date:string)=>resolveRecommendationContextSnapshot({userId,targetDate:date,contextResolvedAt:ts,travelPlans:[],overrides:[],profiles:[{userId,isCurrent:true,supersededAt:null,location:cities.shanghai}]})};
+  const fetchedAt="2026-12-24T16:28:00.000Z";
+  const cache={get:async(key:any)=>({
+   freshness:"fresh" as const,
+   updatedAt:"1970-01-01T00:00:00.000Z",
+   fetchedAt,
+   expiresAt:"2026-12-24T19:00:00.000Z",
+   staleUntil:"2026-12-25T07:00:00.000Z",
+   sources:["https://developer.qweather.com/attribution.html"],
+   license:[],
+   data:key.endpoint==="daily"?days.map(d=>({...daily(d,10),providerTimestampUnknown:true,sourceVersion:"v1"})):
+    key.endpoint==="now"?{observedAt:"2026-12-24T16:20:00.000Z",providerTimestampUnknown:true,sourceVersion:"v1",temperatureC:10,feelsLikeC:8,weatherCode:"104",weatherText:"阴"}:
+    days.flatMap(d=>Array.from({length:13},(_,h)=>({time:d+"T"+String(h+7).padStart(2,"0")+":00:00+08:00",providerTimestampUnknown:true,sourceVersion:"v1",temperatureC:10,feelsLikeC:h+2,weatherCode:"101",weatherText:"多云"}))),
+  })};
+  const overview=new WeatherOverviewService({resolver,cache,provider:{} as any,clock});
+  const weather=new AgentWeatherService({resolver,overview,provider:{} as any,clock,getLocations:()=>({getProfile:async()=>({homeCity:cities.shanghai,revision:1}),getOverride:async()=>({override:null,revision:0})} as any)});
+  const result=await weather.today("v1-fixture",today,true);
+  const serialized=JSON.stringify(result);
+  expect(serialized).not.toContain("1970-01-01");
+  expect(result.weather).not.toHaveProperty("updatedAt");
+  expect(result.weather).toMatchObject({fetchedAt,observedAt:"2026-12-24T16:20:00.000Z"});
+  expect(result.weatherStatus).not.toHaveProperty("updatedAt");
+  expect(result.weatherStatus).toMatchObject({availabilityReason:"available",fetchedAt,timestampSource:"fetched"});
+  expect(result.forecast).not.toHaveProperty("updatedAt");
+  expect(result.forecast).not.toHaveProperty("currentUpdatedAt");
+  expect(result.forecast).toMatchObject({fetchedAt,currentFetchedAt:fetchedAt,currentObservedAt:"2026-12-24T16:20:00.000Z"});
+  expect(result.weatherDetail).not.toHaveProperty("hourlyUpdatedAt");
+  expect(result.weatherDetail?.daily).not.toHaveProperty("updatedAt");
+  expect(result.weatherDetail).toMatchObject({hourlyFetchedAt:fetchedAt});
+  expect(result.forecastDays![1]).not.toHaveProperty("updatedAt");
+  expect(result.forecastDays![1]?.feelsLikeRange).not.toHaveProperty("updatedAt");
+  expect(result.forecastDays![1]?.feelsLikeRange).toMatchObject({fetchedAt});
+ });
 });

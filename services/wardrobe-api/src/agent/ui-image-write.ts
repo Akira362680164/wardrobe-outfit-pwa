@@ -8,7 +8,7 @@ import { WorkspaceApiError } from "../workspace/errors.js";
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 export const IMAGE_WRITE_REQUEST_LIMIT = 12 * 1024 * 1024;
 export const NORMAL_UI_REQUEST_LIMIT = 128 * 1024;
-export const UI_UPLOAD_ACTIONS = new Set(["appendGarmentImage", "createOutfit", "createWishlistItem"]);
+export const UI_UPLOAD_ACTIONS = new Set(["appendGarmentImage", "createOutfit", "updateOutfit", "createWishlistItem"]);
 export const agentImageInput = z.object({
   mimeType: z.enum(["image/jpeg", "image/png", "image/webp"]),
   base64: z.string().min(4).max(Math.ceil(MAX_IMAGE_BYTES / 3) * 4),

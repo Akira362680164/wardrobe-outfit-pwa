@@ -9,10 +9,25 @@ import { AirQualityService } from "../weather/air-quality-service.js";
 import { FixedWindowRateLimiter } from "../auth/rate-limit.js";
 import type { PersonalAgentGrant } from "./grants.js";
 
-export const WEATHER_READ_ARGS = { searchWeatherLocations: WeatherLocationSearchQuerySchema } as const;
+const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>RealDateSchema.safeParse(v).success);
+export const WEATHER_READ_ARGS = {
+  searchWeatherLocations: WeatherLocationSearchQuerySchema,
+  listWeatherOverrides: z.object({
+    startDate: isoDateSchema,
+    endDate: isoDateSchema,
+    cursor: isoDateSchema.nullable().optional(),
+    limit: z.number().int().min(1).max(100).default(50),
+    includeCleared: z.boolean().default(false),
+  }).strict().superRefine((v,ctx)=>{
+    if(v.startDate>v.endDate)ctx.addIssue({code:z.ZodIssueCode.custom,path:["endDate"],message:"endDate 不能早于 startDate"});
+    const spanDays=(Date.parse(v.endDate+"T00:00:00Z")-Date.parse(v.startDate+"T00:00:00Z"))/86_400_000;
+    if(spanDays>366)ctx.addIssue({code:z.ZodIssueCode.custom,path:["endDate"],message:"查询日期跨度不能超过 366 天"});
+    if(v.cursor&&(v.cursor<v.startDate||v.cursor>v.endDate))ctx.addIssue({code:z.ZodIssueCode.custom,path:["cursor"],message:"cursor 必须在查询日期范围内"});
+  }),
+} as const;
 export const WEATHER_WRITE_ARGS = { setWeatherLocation: z.object({
   kind:z.enum(["home_city","temporary_override","date_override"]),
-  date:z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>RealDateSchema.safeParse(v).success).optional(),
+  date:isoDateSchema.optional(),
   locationId:z.string().trim().min(1).max(80).nullable(),
   expectedRevision:z.number().int().nonnegative(),
   clientMutationId:z.string().uuid(),
@@ -20,11 +35,13 @@ export const WEATHER_WRITE_ARGS = { setWeatherLocation: z.object({
   if((v.kind==="date_override")!==Boolean(v.date))ctx.addIssue({code:z.ZodIssueCode.custom,path:["date"],message:"仅指定日期覆盖必须提供明确 YYYY-MM-DD 日期"});
 }) } as const;
 type WeatherMutation = z.infer<typeof WEATHER_WRITE_ARGS.setWeatherLocation>;
+type WeatherOverrideListQuery = z.infer<typeof WEATHER_READ_ARGS.listWeatherOverrides>;
 type Resolver = Pick<RecommendationContextResolver,"resolve">&Partial<Pick<RecommendationContextResolver,"resolveWithDateOverride">>;
 type Overview = Pick<WeatherOverviewService,"getResolvedWithForecast"|"getDailyForecastResolved"|"getHourlyForecastResolved">;
 export interface AgentWeatherServiceLike {
   today(userId:string,date:string,includeWeatherDetail?:boolean):Promise<Record<string,unknown>>;
   search(userId:string,query:string):Promise<unknown>;
+  listOverrides?(userId:string,input:WeatherOverrideListQuery):Promise<unknown>;
   set(grant:PersonalAgentGrant,input:WeatherMutation):Promise<unknown>;
 }
 
@@ -48,14 +65,15 @@ export class AgentWeatherService implements AgentWeatherServiceLike {
   private readonly clock:()=>Date;
   constructor(options:{
     provider?:QWeatherProviderLike;resolver?:Resolver;overview?:Overview;
-    getLocations?:(grantId?:string)=>WeatherLocationServiceLike;defaultId?:string;clock?:()=>Date;
+    getLocations?:(grantId?:string)=>WeatherLocationServiceLike;defaultId?:string;clock?:()=>Date;approvedOwnersOnly?:boolean;
   }={}) {
     this.clock=options.clock??(()=>new Date());
     this.provider=options.provider??createQWeatherProviderFromEnv();
     this.airQuality=new AirQualityService(this.provider,this.clock);
     this.resolver=options.resolver??new RecommendationContextResolver(getPostgresPool(),this.clock);
     this.overview=options.overview??new WeatherOverviewService({provider:this.provider,clock:this.clock});
-    this.getLocations=options.getLocations??(grantId=>new WeatherLocationService(undefined,this.provider,undefined,grantId));
+    const approvedOwnersOnly=options.approvedOwnersOnly??true;
+    this.getLocations=options.getLocations??(grantId=>new WeatherLocationService(undefined,this.provider,undefined,grantId,{approvedOwnersOnly}));
     this.defaultId=options.defaultId??process.env.WARDROBE_AGENT_DEFAULT_WEATHER_LOCATION_ID??SHANGHAI.locationId;
   }
   private async getDefault() {
@@ -116,15 +134,31 @@ export class AgentWeatherService implements AgentWeatherServiceLike {
       const overview=selected.overview;
       const evidence=overview.weatherEvidence,location=overview.resolvedLocation;
       const freshness=overview.endpointFreshness;
-      const weatherStatus={availabilityReason:overview.availabilityReason,locationSource:source,city:location?.displayName??null,updatedAt:evidence.weatherUpdatedAt,
-        endpointFreshness:freshness,attribution:overview.attribution??null};
+      const hasKnownOverviewProviderTime=evidence.weatherTimestampSource==="provider_updated"
+        ||(evidence.weatherTimestampSource===undefined&&freshness.some(x=>Boolean(x.providerUpdatedAt)));
+      const knownOverviewUpdatedAt=hasKnownOverviewProviderTime?evidence.weatherUpdatedAt:undefined;
+      const latestOverviewFetchedAt=freshness.map(x=>x.fetchedAt).sort().at(-1);
+      const weatherStatus={
+        availabilityReason:overview.availabilityReason,
+        locationSource:source,
+        city:location?.displayName??null,
+        ...(knownOverviewUpdatedAt?{updatedAt:knownOverviewUpdatedAt}:{}),
+        ...(latestOverviewFetchedAt?{fetchedAt:latestOverviewFetchedAt}:{}),
+        ...(evidence.weatherTimestampSource?{timestampSource:evidence.weatherTimestampSource}:{}),
+        endpointFreshness:freshness,
+        attribution:overview.attribution??null,
+      };
       // Existing real-time summary stays numeric and unchanged for actual today.
       // Never put now temperatures into a selected future wardrobe date.
       const current=date===actualToday&&selected.currentObservation?selected.currentObservation:undefined;
       const whole=evidence.currentTemperatureC!==undefined&&evidence.temperatureMinC!==undefined&&evidence.temperatureMaxC!==undefined;
       const weather=date===actualToday&&overview.availabilityReason==="available"&&location&&whole?{
         city:location.displayName,condition:evidence.summary,tempC:evidence.currentTemperatureC,minC:evidence.temperatureMinC,maxC:evidence.temperatureMaxC,
-        locationSource:source,updatedAt:evidence.weatherUpdatedAt,stale:freshness.some(x=>x.freshness==="stale"),
+        locationSource:source,
+        ...(knownOverviewUpdatedAt?{updatedAt:knownOverviewUpdatedAt}:{}),
+        ...(latestOverviewFetchedAt?{fetchedAt:latestOverviewFetchedAt}:{}),
+        ...(current?.now.observedAt?{observedAt:current.now.observedAt}:{}),
+        stale:freshness.some(x=>x.freshness==="stale"),
         ...(evidence.currentFeelsLikeC===undefined?{}:{feelsLikeC:evidence.currentFeelsLikeC}),
         ...(evidence.weatherCode===undefined?{}:{weatherCode:evidence.weatherCode}),attribution:overview.attribution??null,
       }:null;
@@ -148,6 +182,24 @@ export class AgentWeatherService implements AgentWeatherServiceLike {
     this.takeCost(userId);
     const result=await this.getLocations().search(userId,query);
     return {candidates:result.candidates.map(c=>({...publicLocation(c),country:c.country,adminArea:c.adminArea,parentCity:c.parentCity}))};
+  }
+  async listOverrides(userId:string,input:WeatherOverrideListQuery) {
+    const locations=this.getLocations();
+    if(!locations.listDateOverrides)throw new QWeatherProviderError("unconfigured");
+    const result=await locations.listDateOverrides(userId,{
+      startDate:input.startDate,
+      endDate:input.endDate,
+      cursor:input.cursor??null,
+      limit:input.limit,
+      includeCleared:input.includeCleared,
+    });
+    return {
+      items:result.items.map(row=>({...row,location:publicLocation(row.location)})),
+      nextCursor:result.nextCursor,
+      startDate:input.startDate,
+      endDate:input.endDate,
+      includeCleared:input.includeCleared,
+    };
   }
   async set(grant:PersonalAgentGrant,input:WeatherMutation) {
     // Existing location service updates the same user-scoped authority; it
@@ -185,9 +237,9 @@ function projectForecast(date:string,context:ResolvedRecommendationContext|undef
   const feelsLikeRange=!current&&context&&hourly?projectFeelsLikeRange(context,hourly):undefined;
   return {date,city:location?.displayName??null,locationId:location?.locationId??null,locationSource:source,availabilityReason:day?"available":daily.availabilityReason==="available"?"insufficient_evidence":daily.availabilityReason,
     ...(day?{dayCondition:day.dayWeatherText,nightCondition:day.nightWeatherText,dayWeatherCode:day.dayWeatherCode,nightWeatherCode:day.nightWeatherCode,minC:day.temperatureMinC,maxC:day.temperatureMaxC,
-      ...(day.precipitationMm===undefined?{}:{precipitationMm:day.precipitationMm}),updatedAt:daily.providerUpdatedAt,fetchedAt:daily.fetchedAt,stale:daily.stale}:{}),
+      ...(day.precipitationMm===undefined?{}:{precipitationMm:day.precipitationMm}),...(daily.providerUpdatedAt?{updatedAt:daily.providerUpdatedAt}:{}),fetchedAt:daily.fetchedAt,stale:daily.stale}:{}),
     ...(current?{currentTempC:current.now.temperatureC,...(current.now.feelsLikeC===undefined?{}:{currentFeelsLikeC:current.now.feelsLikeC}),currentCondition:current.now.weatherText,currentWeatherCode:current.now.weatherCode,
-      currentUpdatedAt:current.providerUpdatedAt,currentFetchedAt:current.fetchedAt,currentObservedAt:current.now.observedAt,currentStale:current.stale}:{}),
+      ...(current.providerUpdatedAt?{currentUpdatedAt:current.providerUpdatedAt}:{}),currentFetchedAt:current.fetchedAt,currentObservedAt:current.now.observedAt,currentStale:current.stale}:{}),
     ...(feelsLikeRange?{feelsLikeRange}:{}),attribution:feelsLikeRange?combineAttribution(attribution??undefined,feelsLikeRange.attribution):attribution};
 }
 
@@ -201,7 +253,7 @@ function projectFeelsLikeRange(context:ResolvedRecommendationContext,hourly:Hour
   if(samples.some(matches=>matches.length!==1||matches[0]!.feelsLikeC===undefined))return undefined;
   const values=samples.map(matches=>matches[0]!.feelsLikeC!);
   return {minC:Math.min(...values),maxC:Math.max(...values),fromLocalTime:"07:00",throughLocalTime:"19:00",sampleCount:13,
-    updatedAt:hourly.providerUpdatedAt,fetchedAt:hourly.fetchedAt,stale:hourly.stale??false,attribution:hourly.attribution};
+    ...(hourly.providerUpdatedAt?{updatedAt:hourly.providerUpdatedAt}:{}),fetchedAt:hourly.fetchedAt,stale:hourly.stale??false,attribution:hourly.attribution};
 }
 function combineAttribution(a:DailyForecastEvidence["attribution"],b:HourlyForecastEvidence["attribution"]){
   return a&&b?{...a,sources:[...new Set([...a.sources,...b.sources])],license:[...new Set([...a.license,...b.license])]}:a??b??null;
@@ -215,8 +267,8 @@ function projectDetail(date:string,context:ResolvedRecommendationContext|undefin
     availabilityReason:hourly.availabilityReason,hours,
     ...(day?{daily:{sunrise:day.sunrise,sunset:day.sunset,uvIndex:day.uvIndex,precipitationMm:day.precipitationMm,
       minC:day.temperatureMinC,maxC:day.temperatureMaxC,dayCondition:day.dayWeatherText,nightCondition:day.nightWeatherText,
-      updatedAt:daily.providerUpdatedAt,fetchedAt:daily.fetchedAt,stale:daily.stale,attribution:daily.attribution}}:{}),
-    hourlyUpdatedAt:hourly.providerUpdatedAt,hourlyFetchedAt:hourly.fetchedAt,hourlyStale:hourly.stale,
+      ...(daily.providerUpdatedAt?{updatedAt:daily.providerUpdatedAt}:{}),fetchedAt:daily.fetchedAt,stale:daily.stale,attribution:daily.attribution}}:{}),
+    ...(hourly.providerUpdatedAt?{hourlyUpdatedAt:hourly.providerUpdatedAt}:{}),hourlyFetchedAt:hourly.fetchedAt,hourlyStale:hourly.stale,
     attribution:combineAttribution(daily.attribution,hourly.attribution)};
 }
 

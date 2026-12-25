@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ActionError,
+  getPrimaryImage,
   type Garment,
   type OutfitSource,
   type PackingList,
@@ -18,6 +19,8 @@ import {
   todayIsoDate,
 } from '../utils/helpers';
 import { buildOutfitImagePrompt, buildPlanForDatePrompt } from '../utils/prompts';
+import { readClosetPages } from '../utils/closetCounts';
+import { diffOutfitFields } from '../utils/revisionConflict';
 import { SavedOutfitFlatLay } from './SavedOutfitFlatLay';
 import {
   ArrowLeft,
@@ -87,6 +90,10 @@ export function OutfitsView({
   const [showSavedCover, setShowSavedCover] = useState(false);
   const [editOutfitName, setEditOutfitName] = useState('');
   const [editOutfitScene, setEditOutfitScene] = useState('');
+  const [editOutfitBase, setEditOutfitBase] = useState<{ name: string; scene: string; revision: number } | null>(null);
+  const [editOutfitDirty, setEditOutfitDirty] = useState(false);
+  const [outfitConflict, setOutfitConflict] = useState<SavedOutfit | null>(null);
+  const saveOutfitMutRef = useRef<{ sig: string; id: string } | null>(null);
   const [outfitConfirmDel, setOutfitConfirmDel] = useState(false);
 
   const [month, setMonth] = useState(() => currentYearMonth());
@@ -111,7 +118,7 @@ export function OutfitsView({
 
   const garmentsQuery = useQuery({
     queryKey: ['garments', 'all-index'],
-    queryFn: () => dataSource.listGarments({ limit: 200 }),
+    queryFn: () => readClosetPages(dataSource),
   });
 
   const outfitsQuery = useQuery({
@@ -130,7 +137,14 @@ export function OutfitsView({
   const outfitDetailQuery = useQuery({
     queryKey: ['outfit', selectedOutfitId],
     enabled: Boolean(selectedOutfitId),
-    queryFn: () => dataSource.getOutfit({ id: selectedOutfitId! }),
+    queryFn: async () => {
+      try {
+        return await dataSource.getOutfit({ id: selectedOutfitId! });
+      } catch (err) {
+        if (err instanceof ActionError && err.code === 'not_connected') onDisconnected();
+        throw err;
+      }
+    },
   });
 
   // The existing fast 200-member index is only a cache, not a wardrobe limit.
@@ -177,14 +191,25 @@ export function OutfitsView({
     const ok = await copyText(prompt);
     onToast(ok ? '穿搭生图指令已复制，回 AI 对话粘贴即可' : '复制失败，请重试', ok ? 'success' : 'warn');
   };
-  useEffect(() => { setShowSavedCover(false); }, [selectedOutfitId]);
+  useEffect(() => {
+    setShowSavedCover(false);
+    setEditOutfitBase(null);
+    setEditOutfitDirty(false);
+    setOutfitConflict(null);
+    saveOutfitMutRef.current = null;
+  }, [selectedOutfitId]);
 
   useEffect(() => {
-    if (outfitDetailQuery.data) {
+    if (outfitDetailQuery.data && !editOutfitDirty && !outfitConflict) {
       setEditOutfitName(outfitDetailQuery.data.name);
       setEditOutfitScene(outfitDetailQuery.data.scene);
+      setEditOutfitBase({
+        name: outfitDetailQuery.data.name,
+        scene: outfitDetailQuery.data.scene,
+        revision: outfitDetailQuery.data.revision,
+      });
     }
-  }, [outfitDetailQuery.data]);
+  }, [outfitDetailQuery.data, editOutfitDirty, outfitConflict]);
 
   const plansQuery = useQuery({
     queryKey: ['plans', month],
@@ -230,19 +255,46 @@ export function OutfitsView({
       onToast('搭配名称不能为空', 'warn');
       return;
     }
+    const baseRev = editOutfitBase?.revision ?? outfit.revision;
+    const payloadPatch = { name: editOutfitName.trim(), scene: editOutfitScene.trim() };
+    const sig = JSON.stringify({ id: outfit.id, rev: baseRev, patch: payloadPatch });
+    if (!saveOutfitMutRef.current || saveOutfitMutRef.current.sig !== sig) {
+      saveOutfitMutRef.current = { sig, id: makeMutationId('out-upd') };
+    }
     setPendingKey('save-outfit');
     try {
       const res = await dataSource.updateOutfit({
         id: outfit.id,
-        expectedRevision: outfit.revision,
-        clientMutationId: makeMutationId('out-upd'),
-        patch: { name: editOutfitName.trim(), scene: editOutfitScene.trim() },
+        expectedRevision: baseRev,
+        clientMutationId: saveOutfitMutRef.current.id,
+        patch: payloadPatch,
       });
+      saveOutfitMutRef.current = null;
+      setEditOutfitDirty(false);
+      setOutfitConflict(null);
+      setEditOutfitBase({ name: res.item.name, scene: res.item.scene, revision: res.item.revision });
       qc.setQueryData(['outfit', outfit.id], res.item);
       onRecordVersion(res.syncVersion);
       await qc.invalidateQueries({ queryKey: ['outfits'] });
       onToast('已保存搭配信息', 'success');
     } catch (err) {
+      if (err instanceof ActionError && err.code === 'revision_conflict') {
+        saveOutfitMutRef.current = null;
+        let latest = err.current as SavedOutfit | undefined;
+        if (latest) {
+          qc.setQueryData(['outfit', outfit.id], latest);
+        } else {
+          const refetched = await outfitDetailQuery.refetch();
+          latest = refetched.data;
+        }
+        await qc.invalidateQueries({ queryKey: ['outfits'] });
+        if (latest) setOutfitConflict(latest);
+        onToast('搭配已被更新，已保留你的草稿', 'warn');
+        return;
+      }
+      if (err instanceof ActionError && err.code === 'mutation_conflict') {
+        saveOutfitMutRef.current = null;
+      }
       await handleActionError(err);
     } finally {
       setPendingKey(null);
@@ -592,7 +644,7 @@ export function OutfitsView({
                               onClick={() => onOpenGarment(g.id)}
                               aria-label={`查看 ${g.name}`}
                             >
-                              <SmartImage image={g.images[0]} alt={g.name} />
+                              <SmartImage image={getPrimaryImage(g.images)} alt={g.name} />
                             </button>
                           ) : null}
                           <button
@@ -699,6 +751,11 @@ export function OutfitsView({
       >
         {outfitDetailQuery.isLoading ? (
           <div className="skeleton" style={{ aspectRatio: '3 / 4', maxWidth: 300, margin: '0 auto', borderRadius: 22 }} />
+        ) : outfitDetailQuery.isError ? (
+          <ErrorBlock
+            message={outfitDetailQuery.error instanceof Error ? outfitDetailQuery.error.message : '加载搭配详情失败'}
+            onRetry={() => void outfitDetailQuery.refetch()}
+          />
         ) : outfitDetailQuery.data ? (
           <div className="detail-split">
             <section className="saved-outfit-detail-media">
@@ -731,6 +788,56 @@ export function OutfitsView({
 
             <div className="stack">
             <div className="card-compact stack">
+              {outfitConflict && editOutfitBase ? (
+                <div className="stack-sm" role="alert" style={{ paddingBottom: 8, borderBottom: '1px solid var(--color-line)' }}>
+                  <div style={{ fontSize: 13, fontWeight: 700 }}>
+                    检测到并发更新（基线 v{editOutfitBase.revision} → 最新 v{outfitConflict.revision}）
+                  </div>
+                  <div className="muted-note">
+                    {(() => {
+                      const changed = diffOutfitFields(editOutfitBase, outfitConflict);
+                      return changed.length > 0 ? `服务端已改动：${changed.join('、')}` : '服务端修订号已前进';
+                    })()}
+                  </div>
+                  <div className="row">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        setEditOutfitBase({
+                          name: outfitConflict.name,
+                          scene: outfitConflict.scene,
+                          revision: outfitConflict.revision,
+                        });
+                        setOutfitConflict(null);
+                        saveOutfitMutRef.current = null;
+                      }}
+                    >
+                      保留草稿，基于 v{outfitConflict.revision} 重试
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      style={{ flex: 1 }}
+                      onClick={() => {
+                        setEditOutfitName(outfitConflict.name);
+                        setEditOutfitScene(outfitConflict.scene);
+                        setEditOutfitBase({
+                          name: outfitConflict.name,
+                          scene: outfitConflict.scene,
+                          revision: outfitConflict.revision,
+                        });
+                        setEditOutfitDirty(false);
+                        setOutfitConflict(null);
+                        saveOutfitMutRef.current = null;
+                      }}
+                    >
+                      放弃草稿，采用新版
+                    </button>
+                  </div>
+                </div>
+              ) : null}
               <div className="row-between section-meta">
                 <span>来源</span><span>{outfitDetailQuery.data.source === 'ai_generated' ? 'AI 生成' : '实拍'}</span>
               </div>
@@ -740,7 +847,10 @@ export function OutfitsView({
                   type="text"
                   className="text-input"
                   value={editOutfitName}
-                  onChange={(e) => setEditOutfitName(e.target.value)}
+                  onChange={(e) => {
+                    setEditOutfitName(e.target.value);
+                    setEditOutfitDirty(true);
+                  }}
                 />
               </label>
               <label className="form-field">
@@ -749,7 +859,10 @@ export function OutfitsView({
                   type="text"
                   className="text-input"
                   value={editOutfitScene}
-                  onChange={(e) => setEditOutfitScene(e.target.value)}
+                  onChange={(e) => {
+                    setEditOutfitScene(e.target.value);
+                    setEditOutfitDirty(true);
+                  }}
                   placeholder="例如：工作日通勤 / 周末约会"
                 />
               </label>
@@ -770,7 +883,7 @@ export function OutfitsView({
                       className="combo-thumb-btn"
                       onClick={() => onOpenGarment(gid)}
                     >
-                      <SmartImage image={g?.images[0]} alt={g?.name ?? '单品'} />
+                      <SmartImage image={getPrimaryImage(g?.images)} alt={g?.name ?? '单品'} />
                       <span className="combo-thumb-label">{g?.name ?? '查看单品'}</span>
                     </button>
                   );
@@ -850,7 +963,7 @@ export function OutfitsView({
                         className="combo-thumb-btn"
                         onClick={() => onOpenGarment(gid)}
                       >
-                        <SmartImage image={g?.images[0]} alt={g?.name ?? '单品'} />
+                        <SmartImage image={getPrimaryImage(g?.images)} alt={g?.name ?? '单品'} />
                         <span className="combo-thumb-label">{g?.name ?? '单品'}</span>
                       </button>
                     );
@@ -917,13 +1030,17 @@ export function OutfitsView({
                   <button
                     type="button"
                     className="btn btn-soft btn-sm"
-                    disabled={pendingKey !== null}
+                    disabled={pendingKey !== null || selectedPrimary.status === 'worn'}
+                    title={selectedPrimary.status === 'worn' ? '已穿计划请先取消实际穿着' : undefined}
                     onClick={() => setConfirmRemovePlan(selectedPrimary)}
                   >
                     <Trash2 size={14} />
                     <span>移除</span>
                   </button>
                 </div>
+                {selectedPrimary.status === 'worn' ? (
+                  <div className="muted-note">已穿计划请先「取消已穿」，再执行移除。</div>
+                ) : null}
               </section>
             ) : null}
 

@@ -64,6 +64,7 @@ export const WeatherEvidenceSchema = z.object({
   weatherSource: z.enum(["forecast", "historical_climate", "seasonal_inference", "plan_semantic_inference", "layering_default"]),
   weatherConfidence: z.number().finite().min(0).max(1),
   weatherUpdatedAt: z.string().datetime(),
+  weatherTimestampSource: z.enum(["provider_updated", "observed", "fetched", "context_resolved"]).optional(),
   temperatureMinC: z.number().finite().min(-60).max(60).optional(),
   temperatureMaxC: z.number().finite().min(-60).max(60).optional(),
   currentTemperatureC: z.number().finite().min(-80).max(80).optional(),
@@ -369,7 +370,7 @@ export const RecommendationPayloadV2Schema = z.object({
   engineOutput: RecommendationEngineOutputSchema,
   weatherContext: z.object({
     availabilityReason: z.enum(["available", "locationless", "forecast_out_of_range", "provider_unavailable", "insufficient_evidence"]),
-    endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
+    endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime().optional(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
     attribution: z.object({ label: z.literal("天气服务由 QWeather 提供"), url: z.literal("https://www.qweather.com"), sources: z.array(z.string().trim().min(1).max(160)).max(16), license: z.array(z.string().trim().min(1).max(160)).max(16) }).strict().optional(),
   }).strict().optional(),
 }).strict().superRefine((value, ctx) => {
@@ -396,7 +397,7 @@ export const RecommendationPayloadV3Schema = z.object({
   engineOutput: RecommendationEngineOutputV3Schema,
   weatherContext: z.object({
     availabilityReason: z.enum(["available", "locationless", "forecast_out_of_range", "provider_unavailable", "insufficient_evidence"]),
-    endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
+    endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime().optional(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
     attribution: z.object({ label: z.literal("天气服务由 QWeather 提供"), url: z.literal("https://www.qweather.com"), sources: z.array(z.string().trim().min(1).max(160)).max(16), license: z.array(z.string().trim().min(1).max(160)).max(16) }).strict().optional(),
   }).strict().optional(),
 }).strict().superRefine((value, ctx) => {
@@ -479,13 +480,13 @@ export const RecommendationDisplayItemV2Schema = RecommendationDisplayItemSchema
   algorithmVersion: z.literal(RECOMMENDATION_ALGORITHM_VERSION_V2),
   ruleVersion: z.union([z.literal(RECOMMENDATION_FORECAST_RULE_VERSION), z.literal(RECOMMENDATION_LOCATIONLESS_RULE_VERSION)]),
   availabilityReason: z.enum(["available", "locationless", "forecast_out_of_range", "provider_unavailable", "insufficient_evidence"]),
-  endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
+  endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime().optional(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3),
   attribution: z.object({ label: z.literal("天气服务由 QWeather 提供"), url: z.literal("https://www.qweather.com"), sources: z.array(z.string().trim().min(1).max(160)).max(16), license: z.array(z.string().trim().min(1).max(160)).max(16) }).strict().optional(),
 }).strict();
 export const RecommendationDisplayItemV3Schema = z.object({
   recommendationId: z.string().uuid(), recommendationRevision: z.number().int().positive(), inputFingerprint: z.string().regex(/^[a-f0-9]{64}$/), targetDate: RealDateSchema, generationBatchId: z.string().uuid(), readiness: RecommendationReadinessSchema, generationMode: z.literal("rule_only"), generatedAt: z.string().datetime(), expiresAt: z.string().datetime(), weatherEvidence: WeatherEvidenceSchema,
   recommendations: z.array(z.object({ candidateId: z.string().uuid(), objective: RecommendationObjectiveSchema, garmentIds: z.array(z.string().uuid()).min(2).max(9), source: CandidateSourceSchema, reasonCodes: z.array(RecommendationReasonCodeSchema).max(12), riskCodes: z.array(DeterministicRiskCodeSchema).max(24), finalScore: Score0To100Schema }).strict()).max(3),
-  contextMode: RecommendationContextModeSchema, targetTimezone: TimeZoneSchema, contextResolvedAt: z.string().datetime(), resolvedLocation: WeatherLocationRefSchema.optional(), locationSource: RecommendationLocationSourceSchema.optional(), algorithmVersion: z.literal(RECOMMENDATION_ALGORITHM_VERSION_V3), ruleVersion: z.literal(RECOMMENDATION_REALTIME_RULE_VERSION), availabilityReason: z.enum(["available", "locationless", "forecast_out_of_range", "provider_unavailable", "insufficient_evidence"]), endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3), attribution: z.object({ label: z.literal("天气服务由 QWeather 提供"), url: z.literal("https://www.qweather.com"), sources: z.array(z.string().trim().min(1).max(160)).max(16), license: z.array(z.string().trim().min(1).max(160)).max(16) }).strict().optional(),
+  contextMode: RecommendationContextModeSchema, targetTimezone: TimeZoneSchema, contextResolvedAt: z.string().datetime(), resolvedLocation: WeatherLocationRefSchema.optional(), locationSource: RecommendationLocationSourceSchema.optional(), algorithmVersion: z.literal(RECOMMENDATION_ALGORITHM_VERSION_V3), ruleVersion: z.literal(RECOMMENDATION_REALTIME_RULE_VERSION), availabilityReason: z.enum(["available", "locationless", "forecast_out_of_range", "provider_unavailable", "insufficient_evidence"]), endpointFreshness: z.array(z.object({ endpoint: z.enum(["now", "hourly", "daily"]), freshness: z.enum(["fresh", "stale"]), providerUpdatedAt: z.string().datetime().optional(), fetchedAt: z.string().datetime(), expiresAt: z.string().datetime(), staleUntil: z.string().datetime() }).strict()).max(3), attribution: z.object({ label: z.literal("天气服务由 QWeather 提供"), url: z.literal("https://www.qweather.com"), sources: z.array(z.string().trim().min(1).max(160)).max(16), license: z.array(z.string().trim().min(1).max(160)).max(16) }).strict().optional(),
 }).strict();
 export const RecommendationReadResponseSchema = z.object({
   timezone: TimeZoneSchema, pairConsistent: z.boolean(), items: z.array(z.union([RecommendationDisplayItemV3Schema, RecommendationDisplayItemV2Schema, RecommendationDisplayItemSchema])).max(32),

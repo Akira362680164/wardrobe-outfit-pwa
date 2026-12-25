@@ -3,6 +3,7 @@ import { ActionError, type ActionErrorPayload, type ErrorCode } from '../contrac
 function mapHttpToErrorCode(status: number): ErrorCode {
   if (status === 401 || status === 403) return 'not_connected';
   if (status === 404) return 'not_found';
+  if (status === 429) return 'rate_limited';
   if (status === 409) return 'revision_conflict';
   if (status === 400 || status === 422) return 'validation';
   return 'server';
@@ -13,6 +14,10 @@ function isErrorCode(value: unknown): value is ErrorCode {
     value === 'not_connected' ||
     value === 'not_found' ||
     value === 'revision_conflict' ||
+    value === 'mutation_conflict' ||
+    value === 'mutation_in_progress' ||
+    value === 'precondition_failed' ||
+    value === 'rate_limited' ||
     value === 'validation' ||
     value === 'server' ||
     value === 'network'

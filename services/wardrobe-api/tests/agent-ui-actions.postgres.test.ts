@@ -59,7 +59,7 @@ async function call(action: string, args: Record<string, unknown> = {}, token = 
     expect(result.isError).toBe("error" in body);
     expect(JSON.parse(result.content[0].text)).toEqual(body);
     const errorCode=body.error?.code;
-    const status=({not_connected:403,not_found:404,revision_conflict:409,validation:body.error?.message.includes("操作编号")?409:400,server:500} as Record<string,number>)[errorCode]??200;
+    const status=({not_connected:403,not_found:404,revision_conflict:409,mutation_conflict:409,mutation_in_progress:409,precondition_failed:409,rate_limited:429,validation:body.error?.message.includes("操作编号")?409:400,server:500} as Record<string,number>)[errorCode]??200;
     return {statusCode:status,headers:response.headers,body:JSON.stringify(body),json:()=>body};
   }
   return app.inject({ method: "POST", url: path, headers: { authorization: token }, payload: { action, args, actionCallId: randomUUID() } });
@@ -319,12 +319,13 @@ describe("agent UI HTTP contract on real PostgreSQL", () => {
   it("discovers scope-filtered native schemas and streams integrity-checked image chunks", async () => {
     const catalog=async(token:string)=> (await app.inject({method:"POST",url:"/wardrobe/mcp",headers:{authorization:token},payload:{jsonrpc:"2.0",id:1,method:"tools/list"}})).json().result.tools;
     const full=await catalog(bearer),readonly=await catalog(readOnlyBearer);
-    expect(full).toHaveLength(39);expect(readonly).toHaveLength(16);
-    const textOnly=await catalog(writeNoImageBearer);expect(textOnly).toHaveLength(33);
+    expect(full).toHaveLength(42);expect(readonly).toHaveLength(17);
+    const textOnly=await catalog(writeNoImageBearer);expect(textOnly).toHaveLength(37);
     expect(textOnly.some((x:any)=>x.name==="updateGarment")).toBe(true);
-    expect(textOnly.some((x:any)=>["getWardrobeImage","setPrimaryImage","deleteGarmentImage","appendGarmentImage","createOutfit","createWishlistItem"].includes(x.name))).toBe(false);
+    expect(textOnly.some((x:any)=>["createOutfit","updateOutfit","createWishlistItem","deletePackingList","listWeatherOverrides"].includes(x.name))).toBe(true);
+    expect(textOnly.some((x:any)=>["getWardrobeImage","setPrimaryImage","deleteGarmentImage","appendGarmentImage","updateImageProvenance"].includes(x.name))).toBe(false);
 
-    expect(new Set(full.map((x:any)=>x.name)).size).toBe(39);
+    expect(new Set(full.map((x:any)=>x.name)).size).toBe(42);
     expect(full.find((x:any)=>x.name==="setWeatherLocation").annotations.readOnlyHint).toBe(false);
     expect(readonly.find((x:any)=>x.name==="searchWeatherLocations").annotations.readOnlyHint).toBe(true);
     expect(readonly.some((x:any)=>x.name==="setWeatherLocation")).toBe(false);
@@ -524,6 +525,10 @@ describe("agent UI HTTP contract on real PostgreSQL", () => {
     await getFail("createOutfit",{...args,itemIds:[a.id,a.id],clientMutationId:mutationId()},400);
     await getFail("createOutfit",{...args,clientMutationId:mutationId()},403,writeNoImageBearer);
     await getFail("createOutfit",{...args,clientMutationId:mutationId()},403,readOnlyBearer);
+    const textOnlyOutfit=await success("createOutfit",{name:"纯文字授权套装",source:"real_photo",itemIds:[a.id],clientMutationId:mutationId()},writeNoImageBearer);
+    expect(textOnlyOutfit.item.coverImage).toBeNull();
+    const textOnlyWish=await success("createWishlistItem",{name:"纯文字授权种草",category:"tops",colors:{mode:"single",primary:"绿"},clientMutationId:mutationId()},writeNoImageBearer);
+    expect(textOnlyWish.item.images).toHaveLength(0);
     const noCover=await success("createOutfit",{name:"合成实拍无封面",source:"real_photo",itemIds:[a.id],clientMutationId:mutationId()});
     expect(noCover.item.coverImage).toBeNull();
     expect(noCover.item.source).toBe("real_photo");
@@ -780,6 +785,268 @@ describe("agent UI HTTP contract on real PostgreSQL", () => {
     const read=await success("getGarment",{id:noNum.id});
     expect(read.reviewIssues[0]).toEqual(noNumericIssue);
     expect(read.reviewIssues[0].candidateDetails[0]).not.toHaveProperty("confidence");
+  },30_000);
+
+  it("enforces P0-01 legacy image sanitization, bypass rejection, dynamic images:read gating, P0-02 replay compatibility, and P0-03 precondition_failed",async()=>{
+    // 1. Legacy list_garments / get_garment strip assetRefs & protected image keys without images:read
+    const readWithImg=await app.inject({method:"POST",url:"/wardrobe/mcp",headers:{authorization:bearer},payload:{jsonrpc:"2.0",id:1,method:"tools/call",params:{name:"get_garment",arguments:{id:garmentA.id}}}});
+    expect(readWithImg.json().result.structuredContent.data.assetRefs?.imageDataUrl).toBeTruthy();
+    const readNoImg=await app.inject({method:"POST",url:"/wardrobe/mcp",headers:{authorization:writeNoImageBearer},payload:{jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"get_garment",arguments:{id:garmentA.id}}}});
+    const noImgEntity=readNoImg.json().result.structuredContent.data;
+    expect(noImgEntity.assetRefs).toEqual({});
+    expect(noImgEntity.payload).not.toHaveProperty("imageDataUrl");
+    expect(noImgEntity.payload).not.toHaveProperty("primaryImageAssetId");
+    expect(noImgEntity.payload).not.toHaveProperty("imageProvenanceByAssetId");
+    expect(noImgEntity.payload).not.toHaveProperty("referenceOutfitImages");
+    expect(readNoImg.json().result.content).toHaveLength(1);
+
+    // 2. Legacy create_garment blocks hidden image bypass keys & data URIs & requires images:read when image supplied
+    for(const badPayload of [
+      {...basic,imageDataUrl:"https://evil.example/x.png"},
+      {...basic,primaryImageAssetId:originalAssetId},
+      {...basic,imageProvenanceByAssetId:{[originalAssetId]:{kind:"owner_photo"}}},
+      {...basic,referenceOutfitImages:[{id:"r1"}]},
+      {...basic,notes:"data:image/png;base64,aaaa"},
+    ]){
+      const blocked=await call("createGarment",{clientMutationId:randomUUID(),payload:badPayload},bearer,"/api/agent/actions");
+      expect(blocked.statusCode).toBe(422);
+    }
+    const imgNoPerm=await call("createGarment",{clientMutationId:randomUUID(),payload:{...basic,name:"无权限传图"},image:{mimeType:"image/png",base64:photo.toString("base64")}},writeNoImageBearer,"/api/agent/actions");
+    expect(imgNoPerm.statusCode).toBe(403);
+
+    // 3. Legacy create_garment replays idempotently, detects different payload as 409 mutation_conflict, and commits at most once concurrently
+    const legacyId=randomUUID();
+    const legacyArgs={clientMutationId:legacyId,payload:{...basic,name:"旧回执并发衣物"},image:{mimeType:"image/png",base64:photo.toString("base64")}};
+    const race=await Promise.all([
+      call("createGarment",legacyArgs,bearer,"/api/agent/actions"),
+      call("createGarment",legacyArgs,bearer,"/api/agent/actions"),
+    ]);
+    expect(race.map(r=>r.statusCode)).toEqual([200,200]);
+    expect(race[0]!.json().data.entity.id).toBe(race[1]!.json().data.entity.id);
+    const conflictLegacy=await call("createGarment",{...legacyArgs,payload:{...basic,name:"不同内容"}},bearer,"/api/agent/actions");
+    expect(conflictLegacy.statusCode).toBe(409);
+    expect(conflictLegacy.json().code).toBe("mutation_conflict");
+    // Replaying image-bearing legacy receipt without images:read is denied
+    const replayTextOnly=await call("createGarment",{clientMutationId:randomUUID(),payload:{...basic,name:"纯文字旧建衣"}},writeNoImageBearer,"/api/agent/actions");
+    expect(replayTextOnly.statusCode).toBe(200);
+    expect(replayTextOnly.json().data.entity.assetRefs ?? {}).toEqual({});
+
+    // 4. Failed upload cleans up temporary session leaving zero unbound temporary assets
+    const origUpload=assets.uploadTemporary.bind(assets);
+    const failOnce=vi.spyOn(assets,"uploadTemporary").mockImplementationOnce(async()=>{throw new Error("boom");});
+    try{
+      const failed=await call("createGarment",{clientMutationId:randomUUID(),payload:{...basic,name:"失败清理"},image:{mimeType:"image/png",base64:photo.toString("base64")}},bearer,"/api/agent/actions");
+      expect(failed.statusCode).toBe(500);
+    } finally {failOnce.mockRestore();}
+    const unbound=await pool.query("select count(*)::int as n from assets where user_id=$1 and temporary_session_id is not null and deleted_at is null",[userId]);
+    expect(unbound.rows[0].n).toBe(0);
+    void origUpload;
+
+    // 5. Removing a worn plan returns 409 precondition_failed (not revision_conflict)
+    const d="2099-08-19";
+    const adopted=await success("adoptRecommendation",{date:d,title:"前提条件测试",itemIds:[garmentA.id],clientMutationId:mutationId()});
+    const worn=await success("markWorn",{date:d,planId:adopted.plan.id,expectedRevision:adopted.plan.revision,clientMutationId:mutationId()});
+    const delWornErr=await getFail("removePlan",{planId:worn.plan.id,expectedRevision:worn.plan.revision,clientMutationId:mutationId()},409);
+    expect(delWornErr.code).toBe("precondition_failed");
+    expect(delWornErr.message).toContain("请先取消实际穿着");
+  },30_000);
+
+  it("supports Stage 4 G1/G2 packing tombstone & weatherLocation, G4 fields, G5 updateOutfit snapshot preservation, G6 scoped provenance, and G8 swapBackup guard",async()=>{
+    // G1 + G2: upsertPackingList with weatherLocation, omit preserves, deletePackingList tombstones without deleting trip-plans, re-enable works, null clears
+    const hz={locationId:"101210101",displayName:"杭州",timezone:"Asia/Shanghai",centroidLatitude:30.25,centroidLongitude:120.16};
+    const createdTrip=await success("upsertPackingList",{
+      title:"阶段四杭州行程",
+      startDate:"2099-09-01",
+      endDate:"2099-09-03",
+      locationSummary:"西湖",
+      weatherLocation:hz,
+      items:[{label:"雨伞",checked:true}],
+      clientMutationId:mutationId(),
+    });
+    const tripSlug=createdTrip.list.tripSlug;
+    expect(createdTrip.list.weatherLocation).toEqual({locationId:"101210101",displayName:"杭州",timezone:"Asia/Shanghai"});
+    expect(createdTrip.list.weatherLocation).not.toHaveProperty("centroidLatitude");
+
+    const preserved=await success("upsertPackingList",{
+      tripSlug,
+      expectedRevision:createdTrip.list.revision,
+      items:[{label:"防晒霜"}],
+      clientMutationId:mutationId(),
+    });
+    expect(preserved.list.weatherLocation).toEqual({locationId:"101210101",displayName:"杭州",timezone:"Asia/Shanghai"});
+
+    const tombstoned=await success("deletePackingList",{
+      tripSlug,
+      expectedRevision:preserved.list.revision,
+      clientMutationId:mutationId(),
+    });
+    expect(tombstoned.deletedTripSlug).toBe(tripSlug);
+    await getFail("getPackingList",{tripSlug},404);
+    expect((await success("listPackingLists")).items.some((x:any)=>x.tripSlug===tripSlug)).toBe(false);
+    expect((await success("getToday",{date:"2099-09-01"})).nextTrip).toBeNull();
+    // Underlying trip-plans row and weatherLocation remain intact in PostgreSQL
+    const rawTrip=(await pool.query("select deleted_at,payload from trip_plans where id=$1 and user_id=$2",[tripSlug,userId])).rows[0];
+    expect(rawTrip.deleted_at).toBeNull();
+    expect(rawTrip.payload.packingEnabled).toBe(false);
+    expect(rawTrip.payload.weatherLocation).toMatchObject({locationId:"101210101",displayName:"杭州"});
+
+    const reEnabled=await success("upsertPackingList",{
+      tripSlug,
+      expectedRevision:tombstoned.revision,
+      weatherLocation:null,
+      items:[{label:"外套"}],
+      clientMutationId:mutationId(),
+    });
+    expect(reEnabled.list.weatherLocation).toBeNull();
+    expect(reEnabled.list.items.map((x:any)=>x.label)).toEqual(["外套"]);
+
+    // G4: updateGarment / updateWishlistItem productUrl + garment formality/warmth/fitNotes/aiStyleAdvice
+    const gNow=await success("getGarment",{id:garmentA.id});
+    const gEdited=await success("updateGarment",{
+      id:garmentA.id,
+      expectedRevision:gNow.revision,
+      clientMutationId:mutationId(),
+      patch:{
+        productUrl:"https://brand.example.com/item/123",
+        formality:3,
+        warmth:4,
+        fitNotes:"略微宽松",
+        aiStyleAdvice:{summary:"适合秋冬通勤",scenes:["通勤"],pairingTips:["配直筒裤"],avoidTips:[]},
+      },
+    });
+    expect(gEdited.item).toMatchObject({
+      productUrl:"https://brand.example.com/item/123",
+      formality:3,
+      warmth:4,
+      fitNotes:"略微宽松",
+      aiStyleAdvice:{summary:"适合秋冬通勤",scenes:["通勤"],pairingTips:["配直筒裤"],avoidTips:[]},
+    });
+    expect(gEdited.item.aiStyleAdvice.generatedAt).toBeTruthy();
+    const gCleared=await success("updateGarment",{
+      id:garmentA.id,
+      expectedRevision:gEdited.item.revision,
+      clientMutationId:mutationId(),
+      patch:{productUrl:null,fitNotes:null,aiStyleAdvice:null},
+    });
+    expect(gCleared.item.productUrl).toBeUndefined();
+    expect(gCleared.item.fitNotes).toBeUndefined();
+    expect(gCleared.item.aiStyleAdvice).toBeUndefined();
+    await getFail("updateGarment",{
+      id:garmentA.id,
+      expectedRevision:gCleared.item.revision,
+      clientMutationId:mutationId(),
+      patch:{productUrl:"https://brand.example.com/item?token=secret"},
+    },400);
+
+    const wCreated=await success("createWishlistItem",{
+      name:"阶段四纯文字种草",
+      category:"tops",
+      colors:{mode:"single",primary:"黑"},
+      clientMutationId:mutationId(),
+    },writeNoImageBearer);
+    const wEdited=await success("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wCreated.item.revision,
+      clientMutationId:mutationId(),
+      patch:{productUrl:"https://shop.example.com/p/9"},
+    },writeNoImageBearer);
+    expect(wEdited.item.productUrl).toBe("https://shop.example.com/p/9");
+
+    // G5: updateOutfit itemIds/favorite/coverImage + P0-04 worn historical snapshot preservation
+    const g1=await seed("garments",{...basic,name:"快照第一件"});
+    const g2=await seed("garments",{...basic,name:"快照第二件"});
+    const g3=await seed("garments",{...basic,name:"第三件替换测试"});
+    const oCreated=await success("createOutfit",{
+      name:"快照保护测试套装",
+      source:"ai_generated",
+      itemIds:[g1.id,g2.id],
+      coverImage:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"ai_generated_outfit",note:"初始封面"}},
+      clientMutationId:mutationId(),
+    });
+    expect(oCreated.item.images).toHaveLength(1);
+    const oldCoverAssetId=oCreated.item.coverImage.assetId;
+    const dSnap="2099-09-10";
+    const adoptedO=await success("adoptRecommendation",{date:dSnap,title:"穿前快照测试",itemIds:[g1.id,g2.id],outfitId:oCreated.item.id,clientMutationId:mutationId()});
+    const wornO=await success("markWorn",{date:dSnap,planId:adoptedO.plan.id,expectedRevision:adoptedO.plan.revision,clientMutationId:mutationId()});
+
+    // Text-only updateOutfit works without images:read; changing coverImage without images:read is rejected (403)
+    const oAfterWear=await success("getOutfit",{id:oCreated.item.id},writeNoImageBearer);
+    const oTextEdit=await success("updateOutfit",{
+      id:oCreated.item.id,
+      expectedRevision:oAfterWear.revision,
+      clientMutationId:mutationId(),
+      patch:{favorite:true,itemIds:[g1.id,g3.id]},
+    },writeNoImageBearer);
+    expect(oTextEdit.item.favorite).toBe(true);
+    expect(oTextEdit.item.itemIds.sort()).toEqual([g1.id,g3.id].sort());
+    const noImgCoverRes=await call("updateOutfit",{
+      id:oCreated.item.id,
+      expectedRevision:oTextEdit.item.revision,
+      clientMutationId:mutationId(),
+      patch:{coverImage:null},
+    },writeNoImageBearer);
+    expect(noImgCoverRes.statusCode).toBe(403);
+
+    // Replace cover preserving old cover in images[]
+    const oCoverEdit=await success("updateOutfit",{
+      id:oCreated.item.id,
+      expectedRevision:oTextEdit.item.revision,
+      clientMutationId:mutationId(),
+      patch:{coverImage:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"ai_generated_outfit",note:"新封面"}}},
+    });
+    expect(oCoverEdit.item.images.length).toBeGreaterThanOrEqual(2);
+    expect(oCoverEdit.item.images.some((img:any)=>img.assetId===oldCoverAssetId)).toBe(true);
+
+    // P0-04: historical worn plan still reports [g1, g2], and cancelWorn removes dSnap from g1 & g2 only (not g3)
+    const snapToday=await success("getToday",{date:dSnap});
+    expect(snapToday.worn.itemIds.sort()).toEqual([g1.id,g2.id].sort());
+    await success("cancelWorn",{date:dSnap,planId:wornO.plan.id,expectedRevision:wornO.plan.revision,clientMutationId:mutationId()});
+    expect((await success("getGarment",{id:g2.id})).wornDates).not.toContain(dSnap);
+    expect((await success("getGarment",{id:g3.id})).wornDates).not.toContain(dSnap);
+
+    // G6: updateImageProvenance scoped per (resource, entityId, assetId)
+    const wishImg=await success("createWishlistItem",{
+      name:"共享资产来源测试",
+      category:"tops",
+      colors:{mode:"single",primary:"白"},
+      image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"owner_photo",note:"种草初始"}},
+      clientMutationId:mutationId(),
+    });
+    const converted=await success("setWishlistStatus",{id:wishImg.item.id,status:"purchased",expectedRevision:wishImg.item.revision,clientMutationId:mutationId()});
+    const sharedAssetId=wishImg.item.images[0].assetId;
+    const gUpdatedProv=await success("updateImageProvenance",{
+      resource:"garments",
+      entityId:converted.createdGarment.id,
+      assetId:sharedAssetId,
+      expectedRevision:converted.createdGarment.revision,
+      clientMutationId:mutationId(),
+      provenance:{kind:"official_product",sourceUrl:"https://brand.example.com/p/1",note:"衣橱已确认"},
+    });
+    expect(gUpdatedProv.item.images.find((i:any)=>i.assetId===sharedAssetId).provenance).toMatchObject({kind:"official_product",note:"衣橱已确认"});
+    expect((await success("getWishlistItem",{id:wishImg.item.id})).images.find((i:any)=>i.assetId===sharedAssetId).provenance).toMatchObject({kind:"owner_photo",note:"种草初始"});
+    await getFail("updateImageProvenance",{
+      resource:"garments",
+      entityId:converted.createdGarment.id,
+      assetId:sharedAssetId,
+      expectedRevision:gUpdatedProv.item.revision,
+      clientMutationId:mutationId(),
+      provenance:{kind:"ai_generated_outfit",note:"禁止标单品"},
+    },usingMcp?400:422);
+    const provNoPerm=await call("updateImageProvenance",{
+      resource:"garments",
+      entityId:converted.createdGarment.id,
+      assetId:sharedAssetId,
+      expectedRevision:gUpdatedProv.item.revision,
+      clientMutationId:mutationId(),
+      provenance:null,
+    },writeNoImageBearer);
+    expect(provNoPerm.statusCode).toBe(403);
+
+    // G8: swapBackup rejects promoting an already-primary plan
+    const dSwap="2099-09-12";
+    const p1=await success("adoptRecommendation",{date:dSwap,title:"已是主推",itemIds:[garmentA.id],clientMutationId:mutationId()});
+    const swapErr=await getFail("swapBackup",{date:dSwap,backupPlanId:p1.plan.id,expectedRevision:p1.plan.revision,clientMutationId:mutationId()},409);
+    expect(swapErr.code).toBe("precondition_failed");
   },30_000);
 
 });

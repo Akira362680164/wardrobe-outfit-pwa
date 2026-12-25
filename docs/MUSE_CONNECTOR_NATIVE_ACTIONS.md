@@ -12,9 +12,9 @@
 
 ## 2. 工具与精确输入
 
-`MUSE_WARDROBE_NATIVE_TOOL_SCHEMAS.json` 是由生产候选代码实际生成的 36 个 UI、天气与图片工具 JSON Schema（加原3个兼容工具共39个，完整工具见 MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json），而非凭想象写接口。所有追加字段除表内注明可选均必填；未知字段拒绝；UUID 为真实后端 DTO ID。精确数字范围、枚举、可空字段和嵌套属性以 JSON Schemas 及服务器 Zod 校验为准。以下表用于实现导航。
+`MUSE_WARDROBE_NATIVE_TOOL_SCHEMAS.json` 是由代码生成的 **39** 个 UI、天气与图片工具 JSON Schema（加 3 个兼容 `snake_case` 工具共 **42** 个，完整工具见 `MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json`）。动态权限下：只读 **17**、读写无图 **37**（纯文字创建/编辑套装与种草无需 `images:read`）、全量 **42**。以下表用于实现导航，完整权限与必填参数见 [tool-cheatsheet.md](../skills/wardora/references/tool-cheatsheet.md)。
 
-### 14 个只读 UI actions（含天气城市搜索）
+### 15 个只读 UI actions（含天气城市搜索与覆盖列表）
 
 | 工具名 | arguments |
 |---|---|
@@ -22,6 +22,7 @@
 | `getSyncVersion` | `{}` |
 | `getToday` | `{date?}`；YYYY-MM-DD，不传即北京时间今天；现有和风天气与位置状态 |
 | `searchWeatherLocations` | 以真实 tools/list 城市搜索 schema 为准 |
+| `listWeatherOverrides` | `{startDate,endDate,cursor?,limit?,includeCleared?}`；纯数据库只读分页（跨度 ≤366 天，limit ≤100，零和风调用，不返回坐标） |
 | `listGarments` | `{filter?,cursor?,limit?}`；filter 可有 query/category/subcategory/colorFamily/color/season/status；locationId 仅旧兼容，不再询问或呈现；cursor 服务端返回，limit 1–1000，默认100 |
 | `getGarment` | `{id}` |
 | `listLocations` | `{}` |
@@ -33,14 +34,14 @@
 | `listWishlist` | `{filter?}`，可含 status/verdict |
 | `getWishlistItem` | `{id}` |
 
-### 21 个写入 UI actions（含天气位置）
+### 23 个写入 UI actions（含天气位置与图片来源）
 
 所有写入均必须由调用方稳定生成唯一 `clientMutationId`（1–160 个 ASCII 字母数字及 ._: -，不能含空格），每次真正修改一个新 ID，因网络/同步失败重试必须完全保留原 id 和参数。多数实体写入必需最新 `expectedRevision` 正整数。更新 payload 不允许传 ownership 或整行原始数据。
 
 | 工具名 | arguments（每项另含 clientMutationId） |
 |---|---|
-| `updateGarment` | `{id,expectedRevision,patch}`；patch: name/category/subcategory/colors/seasons/styles/temperatureRange/material/price/notes/productColorName/productColorCode/status/**measurements**（locationId 仅旧兼容） 均可选；measurements 省略保留，null 清除，来源/字段见 [成衣实寸](GARMENT_MEASUREMENTS.md) |
-| `setWeatherLocation` | 以真实 tools/list 现有天气位置 revision/参数 schema 为准 |
+| `updateGarment` | `{id,expectedRevision,patch}`；patch: name/category/subcategory/colors/seasons/styles/temperatureRange/material/price/notes/productColorName/productColorCode/productUrl/formality/warmth/fitNotes/aiStyleAdvice/status/**measurements**（locationId 仅旧兼容） 均可选；measurements 省略保留，null 清除，来源/字段见 [成衣实寸](GARMENT_MEASUREMENTS.md) |
+| `setWeatherLocation` | 支持 `date_override`（必传 `date` 与该日独立 revision）、`temporary_override`、`home_city`；以真实 `tools/list` schema 为准 |
 | `deleteGarment` | `{id,expectedRevision}` |
 | `setPrimaryImage` | `{garmentId,assetId,expectedRevision}`；额外要求 images:read |
 | `deleteGarmentImage` | 同上，只删除衣物下的该绑定；保留其他实体仍关联的资产 |
@@ -50,7 +51,8 @@
 | `swapBackup` | `{date,backupPlanId,expectedRevision?}`；推荐总是传最新 revision |
 | `removePlan` | `{planId,expectedRevision}`；先取消实穿再删除 |
 | `togglePackingItem` | `{tripSlug,itemId,checked,expectedRevision}` |
-| `updateOutfit` | `{id,expectedRevision,patch:{name?,scene?}}` |
+| `updateOutfit` | `{id,expectedRevision,patch:{name?,scene?,itemIds?,favorite?,coverImage?}}`；修改 `itemIds` 自动保留已穿计划快照；仅传/清 `coverImage` 时需 `images:read` |
+| `updateImageProvenance` | `{resource,entityId,assetId,expectedRevision,provenance}`；按 `(resource, entityId, assetId)` 原地更新或清空来源元数据，需 `images:read` |
 | `deleteOutfit` | `{id,expectedRevision}` |
 | `updateWishlistItem` | `{id,expectedRevision,patch}`；与衣物通用属性同一契约，不含 locationId/status，另可传 assessment 参与重新评估 |
 | `setWishlistStatus` | `{id,expectedRevision,status}`；interested/rejected/archived/purchased；购买会从权威后端转入衣物 |
@@ -58,13 +60,14 @@
 | appendGarmentImage | {garmentId,expectedRevision,makePrimary?,image}；保留旧主图；首次无图追加自动设为主图；image 可选结构化 provenance |
 | createOutfit | {name,scene?,source,itemIds,coverImage?}；source ai_generated/real_photo；真实唯一 owner UUID；可选效果图原图 |
 | createWishlistItem | {name,category,colors,subcategory?,seasons?,styles?,temperatureRange?,material?,price?,notes?,productColorName?,productColorCode?,productUrl?,assessment?,image?}；初始 interested，真实商品/原图来源 |
-| upsertPackingList | {tripSlug?,expectedRevision?,title?,startDate?,endDate?,locationSummary?,items?,removeItemIds?}；新建必填标题起止日期，编辑必须现有 tripSlug/revision；items 增量编辑，removeItemIds 才显式删除 |
+| upsertPackingList | {tripSlug?,expectedRevision?,title?,startDate?,endDate?,locationSummary?,weatherLocation?,items?,removeItemIds?}；新建必填标题起止日期，编辑必须现有 tripSlug/revision；weatherLocation 省略保留、null 清除；items 增量编辑，removeItemIds 才显式删除；可重新启用已停用清单 |
+| deletePackingList | `{tripSlug,expectedRevision}`；墓碑停用打包清单（`packingEnabled: false`），保留底层行程与 `weatherLocation` |
 | setDailyRecommendations | {date,primary,backups:[choice,choice],expectedPlans:[{planId,expectedRevision}],replaceExisting?}；choice 包含 title、scene?、itemIds、outfitId?；原子保存主计划与两套不同备选；有未穿计划才需明确替换，已穿不可覆写 |
 
 
-### 保留原 MCP 工具
+### 保留原 MCP 工具（已原地加固）
 
-`list_garments`、`get_garment`、`create_garment`（原返回结构不变）。`create_garment` 用于 Agent 照片录入：`{clientMutationId:uuid,payload,image?:{mimeType:"image/jpeg"|"image/png"|"image/webp",base64,width?,height?,fieldName?,provenance?}}`。输入原图最大8MiB，服务端生成缩略图。可选 payload.measurements 只允许实际购买尺码对应的官方成衣实寸或本人实测；见 [成衣实寸](GARMENT_MEASUREMENTS.md)，无法核实留空。旧 `get_garment` 优先内联缩略图，个别过大历史原图使用新分块工具。
+`list_garments`、`get_garment`、`create_garment`。无 `images:read` 时读接口自动裁剪 `assetRefs` 与受保护图片/来源字段；`create_garment` 保留 `snake_case` 与历史 `muse:createGarment:v1:...` 回执命名空间，先验历史回执重放再执行严格 `prepareUiImage`（JPEG/PNG/WebP 解码 ≤8MiB），拒绝 `payload` 内嵌受保护键与嵌套 `data:` URI，事务内阻塞锁避免并发竞态。可选 `payload.measurements` 见 [成衣实寸](GARMENT_MEASUREMENTS.md)。另有 MCP 专属图片分块读取工具 `getWardrobeImage`（须 `wardrobe:read + images:read`）。
 
 ## 3. JSON-RPC 2.0 返回
 

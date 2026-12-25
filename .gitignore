@@ -40,7 +40,6 @@ android/signing/*signing*.properties
 
 # Archive directories (local only, not tracked)
 apk-archive/
-docs/archive/
 deploy/.env.production
 deploy/secrets/
 deploy/backups/
@@ -62,4 +61,7 @@ playwright/.auth/
 AGENTS.md
 CLAUDE.md
 MINIMAX.md
+# Private Dot Site binding and generated worker bundle
+apps/dot-worker/.openai/hosting.json
+apps/dot-worker/dist/
 MINIMAX_BRANCH_HANDOFF.md

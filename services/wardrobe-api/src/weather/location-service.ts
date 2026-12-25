@@ -33,12 +33,20 @@ export interface ExactDateOverrideState {
 export interface ExactDateOverrideCommand {
   date:string;locationId:string|null;expectedRevision:number;clientMutationId:string;
 }
+export interface ExactDateOverrideListOptions {
+  startDate: string;
+  endDate: string;
+  cursor?: string | null;
+  limit: number;
+  includeCleared: boolean;
+}
 export interface WeatherLocationServiceLike {
   getProfile(userId: string): Promise<UserLocationProfile | { homeCity: null; revision: 0; updatedAt: null }>;
   putProfile(userId: string, command: PutLocationProfileCommand): Promise<UserLocationProfile>;
   deleteProfile(userId: string, command: DeleteLocationProfileCommand): Promise<UserLocationProfile>;
   getOverride(userId: string): Promise<LocationDateOverrideState>;
   getDateOverrides?(userId:string,dates:string[]):Promise<ExactDateOverrideState[]>;
+  listDateOverrides?(userId:string,options:ExactDateOverrideListOptions):Promise<{items:ExactDateOverrideState[];nextCursor:string|null}>;
   setDateOverride?(userId:string,command:ExactDateOverrideCommand):Promise<ExactDateOverrideState>;
   putOverride(userId: string, command: PutLocationOverrideCommand): Promise<LocationDateOverrideState>;
   deleteOverride(userId: string, command: DeleteLocationOverrideCommand): Promise<LocationDateOverrideState>;
@@ -53,8 +61,21 @@ interface GeoProvider {
 }
 
 export class WeatherLocationService implements WeatherLocationServiceLike {
+  private readonly approvedOwnersOnly: boolean;
   constructor(private readonly pool: Pool | undefined, private readonly provider: GeoProvider, private readonly clock: () => Date = () => new Date(),
-    private readonly agentGrantId?: string) {}
+    private readonly agentGrantId?: string, options: { approvedOwnersOnly?: boolean } = {}) {
+    this.approvedOwnersOnly = options.approvedOwnersOnly ?? true;
+  }
+
+  private async verifyAgentGrant(client: PoolClient, userId: string, lock: boolean) {
+    if (!this.agentGrantId) return;
+    const ownerClause = this.approvedOwnersOnly ? "and g.client='personal' and u.agent_owner_key is not null" : "";
+    const lockClause = lock ? "for share of g,u" : "";
+    const authorized = await client.query(`select g.id from personal_agent_grants g join users u on u.id=g.user_id
+      where g.id=$1 and g.user_id=$2 and g.revoked_at is null and u.disabled_at is null
+      ${ownerClause} and g.scopes @> array['wardrobe:read','wardrobe:write']::text[] ${lockClause}`, [this.agentGrantId, userId]);
+    if (!authorized.rows.length) throw new WorkspaceApiError(403, "auth", "没有天气城市设置权限");
+  }
 
   async getProfile(userId: string) {
     const row = (await this.database().query("select * from user_location_profiles where user_id=$1 and is_current=true", [userId])).rows[0];
@@ -80,19 +101,50 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
     const byDate=new Map(rows.map(row=>[row.target_date,exactState(row)]));
     return dates.map(date=>byDate.get(date)??{date,location:null,revision:0,updatedAt:null});
   }
+  async listDateOverrides(userId:string,options:ExactDateOverrideListOptions):Promise<{items:ExactDateOverrideState[];nextCursor:string|null}> {
+    const limit=Math.max(1,Math.min(100,Math.trunc(options.limit)));
+    const rows=(await this.database().query(
+      `select *,target_date::text as target_date
+       from weather_exact_date_overrides
+       where user_id=$1
+         and is_current=true
+         and weather_exact_date_overrides.target_date >= $2::date
+         and weather_exact_date_overrides.target_date <= $3::date
+         and ($4::boolean or location_id is not null)
+         and ($5::date is null or weather_exact_date_overrides.target_date > $5::date)
+       order by weather_exact_date_overrides.target_date asc
+       limit $6`,
+      [userId,options.startDate,options.endDate,options.includeCleared,options.cursor??null,limit+1],
+    )).rows;
+    const hasMore=rows.length>limit;
+    const items=rows.slice(0,limit).map(exactState);
+    return {items,nextCursor:hasMore?items[items.length-1]!.date:null};
+  }
   async setDateOverride(userId:string,command:ExactDateOverrideCommand):Promise<ExactDateOverrideState> {
     if(!this.agentGrantId)throw new WorkspaceApiError(403,"auth","没有精确日期天气设置权限");
-    // The owner-scoped grant and mutation lock are checked before replay,
-    // revision check or paid city lookup. The lock spans dates so concurrent
-    // reuse of one UUID cannot create inconsistent per-date receipts.
+    // Step 1 (outside tx): cheap read-only auth, replay, and revision checks
+    // before any external QWeather call so replays/conflicts never hit provider
+    // or hold database locks across network I/O.
     const fingerprint=digest({operation:"date_override",date:command.date,locationId:command.locationId,expectedRevision:command.expectedRevision,clientMutationId:command.clientMutationId});
+    const preClient=await this.database().connect();
+    try {
+      await this.verifyAgentGrant(preClient,userId,false);
+      const replay=(await preClient.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and client_mutation_id=$2",[userId,command.clientMutationId])).rows[0];
+      if(replay){
+        if(replay.mutation_fingerprint!==fingerprint)throw new LocationMutationConflictError("mutation_conflict");
+        return exactState(replay);
+      }
+      const previous=(await preClient.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and target_date=$2 and is_current=true",[userId,command.date])).rows[0];
+      const revision=Number(previous?.revision??0);
+      if(revision!==command.expectedRevision)throw new LocationMutationConflictError("revision_conflict",{date:command.date,revision});
+    } finally { preClient.release(); }
+    // Step 2 (outside tx): resolve location with QWeather without holding locks.
+    const loc=command.locationId===null?null:await this.provider.getLocationById(command.locationId);
+    // Step 3 (short tx): lock grant/user, re-verify auth, replay, revision, and commit.
     const client=await this.database().connect();
     try {
       await client.query("begin");
-      const authorized=await client.query(`select g.id from personal_agent_grants g join users u on u.id=g.user_id
-        where g.id=$1 and g.user_id=$2 and g.client='personal' and g.revoked_at is null and u.disabled_at is null
-        and u.agent_owner_key is not null and g.scopes @> array['wardrobe:read','wardrobe:write']::text[] for share of g,u`,[this.agentGrantId,userId]);
-      if(!authorized.rows.length)throw new WorkspaceApiError(403,"auth","没有天气城市设置权限");
+      await this.verifyAgentGrant(client,userId,true);
       await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))",[`location-exact-date:${userId}`]);
       const replay=(await client.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and client_mutation_id=$2",[userId,command.clientMutationId])).rows[0];
       if(replay){
@@ -102,7 +154,6 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
       const previous=(await client.query("select *,target_date::text as target_date from weather_exact_date_overrides where user_id=$1 and target_date=$2 and is_current=true",[userId,command.date])).rows[0];
       const revision=Number(previous?.revision??0);
       if(revision!==command.expectedRevision)throw new LocationMutationConflictError("revision_conflict",{date:command.date,revision});
-      const loc=command.locationId===null?null:await this.provider.getLocationById(command.locationId);
       const now=this.clock();
       if(previous)await client.query("update weather_exact_date_overrides set is_current=false,superseded_at=$2,updated_at=$2 where id=$1",[previous.id,now]);
       const row=(await client.query(`insert into weather_exact_date_overrides (user_id,target_date,location_id,display_name,timezone,centroid_latitude,centroid_longitude,revision,client_mutation_id,mutation_fingerprint,created_at,updated_at)
@@ -155,13 +206,9 @@ export class WeatherLocationService implements WeatherLocationServiceLike {
     try {
       await client.query("begin");
       if (this.agentGrantId) {
-        // Verify the specific active personal grant again inside the mutation
+        // Verify the specific active grant again inside the mutation
         // transaction, before replay or write. A concurrent revoke cannot race.
-        const authorized = await client.query(`select g.id from personal_agent_grants g join users u on u.id=g.user_id
-          where g.id=$1 and g.user_id=$2 and g.client='personal' and g.revoked_at is null and u.disabled_at is null
-          and u.agent_owner_key is not null and g.scopes @> array['wardrobe:read','wardrobe:write']::text[]
-          for share of g,u`, [this.agentGrantId, userId]);
-        if (!authorized.rows.length) throw new WorkspaceApiError(403,"auth","没有天气城市设置权限");
+        await this.verifyAgentGrant(client, userId, true);
       }
       await client.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [`location-${kind}:${userId}`]);
       const replay = (await client.query(`select * from ${table} where user_id=$1 and client_mutation_id=$2`, [userId, mutationId])).rows[0];
@@ -196,7 +243,7 @@ function addDate(value: string, days: number) { const date = new Date(`${value}T
 
 export function unavailableLocationService(): WeatherLocationServiceLike {
   const fail = async () => { throw new LocationUnavailableError(); };
-  return { getProfile: fail, putProfile: fail, deleteProfile: fail, getOverride: fail, getDateOverrides: fail, setDateOverride: fail, putOverride: fail, deleteOverride: fail, search: fail, resolveDevice: fail } as WeatherLocationServiceLike;
+  return { getProfile: fail, putProfile: fail, deleteProfile: fail, getOverride: fail, getDateOverrides: fail, listDateOverrides: fail, setDateOverride: fail, putOverride: fail, deleteOverride: fail, search: fail, resolveDevice: fail } as WeatherLocationServiceLike;
 }
 
 export function providerAsGeo(provider: QWeatherProviderLike): GeoProvider { return provider; }

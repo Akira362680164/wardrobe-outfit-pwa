@@ -1,7 +1,7 @@
 import { projectGarmentReview } from "../workspace/garment-review.js";
 import { getColorHueFamily, COLOR_HUE_GROUPS } from "@wardrobe/domain-catalog";
 import { z } from "zod";
-import { GarmentMeasurementsSchema, ImageProvenanceSchema, type WorkspaceEntity } from "@wardrobe/cloud-contracts";
+import { GarmentMeasurementsSchema, ImageProvenanceSchema, WeatherLocationRefSchema, type WorkspaceEntity } from "@wardrobe/cloud-contracts";
 import { WorkspaceApiError } from "../workspace/errors.js";
 import type { WorkspaceQueryService, WorkspaceResource } from "../workspace/query-service.js";
 
@@ -126,8 +126,10 @@ export function resolveUiGarmentIds(values: unknown, garments: WorkspaceEntity[]
 }
 export function projectOutfit(e: WorkspaceEntity, scopes: string[], garments: WorkspaceEntity[]) {
   const p=e.payload;
-  return {id:e.id,revision:e.revision,name:str(p.name),scene:str(p.activity,str(p.scene)),source:p.source==="ai" || p.source==="ai_generated" ? "ai_generated" : "real_photo",
-    coverImage:uiImages("outfits",e,scopes).find(r=>r.isPrimary) ?? null,
+  const images=uiImages("outfits",e,scopes);
+  return {id:e.id,revision:e.revision,name:str(p.name),scene:str(p.activity,str(p.scene)),favorite:p.favorite===true,source:p.source==="ai" || p.source==="ai_generated" ? "ai_generated" : "real_photo",
+    coverImage:images.find(r=>r.isPrimary) ?? null,
+    images,
     itemIds:resolveUiGarmentIds(p.garmentIds ?? p.legacyItemIds ?? p.itemIds,garments),createdAt:e.createdAt,updatedAt:e.updatedAt};
 }
 export function projectWishlist(e: WorkspaceEntity, scopes:string[], garments:WorkspaceEntity[]) {
@@ -148,9 +150,14 @@ export function projectPlan(e: WorkspaceEntity, relations: UiRelations) {
     status:worn ? "worn" : p.status==="skipped" ? "skipped" : "planned",
     title:str(p.title,str(outfit?.payload.name,"穿搭计划")), scene:opt(p.scene) ?? opt(outfit?.payload.activity), outfitId:outfit?.id, itemIds, notes:opt(p.notes), updatedAt:e.updatedAt };
 }
+export function hasPackingList(e: WorkspaceEntity): boolean {
+  return e.payload.packingEnabled === true || (e.payload.packingEnabled !== false && arr(e.payload.packingChecklist ?? e.payload.packingChecklistItems).length > 0);
+}
 export function projectPacking(e: WorkspaceEntity, garments: WorkspaceEntity[]) {
   const p=e.payload;
-  return {tripSlug:e.id,title:str(p.title),dates:[str(p.startDate),str(p.endDate)].filter(Boolean).join(" – "),locationSummary:str(p.locationSummary, str(p.destination)),revision:e.revision,updatedAt:e.updatedAt,
+  const parsedLoc=WeatherLocationRefSchema.safeParse(p.weatherLocation);
+  const weatherLocation=parsedLoc.success?{locationId:parsedLoc.data.locationId,displayName:parsedLoc.data.displayName,timezone:parsedLoc.data.timezone}:null;
+  return {tripSlug:e.id,title:str(p.title),dates:[str(p.startDate),str(p.endDate)].filter(Boolean).join(" – "),locationSummary:str(p.locationSummary, str(p.destination)),weatherLocation,revision:e.revision,updatedAt:e.updatedAt,
     items:arr(p.packingChecklist ?? p.packingChecklistItems).map(rec).filter(item=>typeof item.id==="string").map(item=>({id:str(item.id),garmentId:resolveUiGarmentIds([item.garmentId ?? item.itemId],garments)[0],label:str(item.label),day:texts(item.dateKeys).join(" / ") || opt(item.day),category:opt(item.category),checked:item.checked===true}))};
 }
 export async function allUiEntities(ctx:UiReadContext,resource:WorkspaceResource,dates?:{startDate:string;endDate:string}) {
@@ -164,7 +171,8 @@ export async function allUiEntities(ctx:UiReadContext,resource:WorkspaceResource
   return items;
 }
 export async function uiRelations(ctx:UiReadContext):Promise<UiRelations> {
-  const [garments,outfits]=await Promise.all([allUiEntities(ctx,"garments"),allUiEntities(ctx,"outfits")]);
+  const garments=await allUiEntities(ctx,"garments");
+  const outfits=await allUiEntities(ctx,"outfits");
   return {garments,outfits};
 }
 function detail(ctx:UiReadContext,resource:WorkspaceResource,id:string) {return ctx.query.detail({resource,id,userId:ctx.userId}).then(r=>r.data);}
@@ -194,7 +202,8 @@ export async function readUiAction(action:string,args:Record<string,unknown>,ctx
   }
   if(action==="getOutfit"){
     const id=single.parse(args).id;
-    const [e,garments]=await Promise.all([detail(ctx,"outfits",id),allUiEntities(ctx,"garments")]);
+    const e=await detail(ctx,"outfits",id);
+    const garments=await allUiEntities(ctx,"garments");
     return projectOutfit(e,ctx.scopes,garments);
   }
   if(action==="listOutfits"){
@@ -203,35 +212,43 @@ export async function readUiAction(action:string,args:Record<string,unknown>,ctx
   }
   if(action==="getWishlistItem"){
     const id=single.parse(args).id;
-    const [e,garments]=await Promise.all([detail(ctx,"wishlist",id),allUiEntities(ctx,"garments")]);
+    const e=await detail(ctx,"wishlist",id);
+    const garments=await allUiEntities(ctx,"garments");
     return projectWishlist(e,ctx.scopes,garments);
   }
   if(action==="listWishlist"){
     const {filter}=UI_READ_ARGS.listWishlist.parse(args);
-    const [rows,garments]=await Promise.all([allUiEntities(ctx,"wishlist"),allUiEntities(ctx,"garments")]);
+    const rows=await allUiEntities(ctx,"wishlist");
+    const garments=await allUiEntities(ctx,"garments");
     const items=rows.map(e=>projectWishlist(e,ctx.scopes,garments)).filter(w=>(!filter?.status||w.status===filter.status)&&(!filter?.verdict||w.assessment?.verdict===filter.verdict));
     return {items,total:items.length,syncVersion:await sync()};
   }
   if(action==="getPackingList"){
     const {tripSlug}=UI_READ_ARGS.getPackingList.parse(args);
-    const [e,garments]=await Promise.all([detail(ctx,"trip-plans",tripSlug),allUiEntities(ctx,"garments")]);
+    const e=await detail(ctx,"trip-plans",tripSlug);
+    if(!hasPackingList(e))throw new WorkspaceApiError(404,"not_found","打包清单不存在");
+    const garments=await allUiEntities(ctx,"garments");
     return projectPacking(e,garments);
   }
   if(action==="listPackingLists"){
     noArgs.parse(args);
-    const [rows,garments]=await Promise.all([allUiEntities(ctx,"trip-plans"),allUiEntities(ctx,"garments")]);
-    return {items:rows.filter(e=>e.payload.packingEnabled===true||arr(e.payload.packingChecklist??e.payload.packingChecklistItems).length>0).map(e=>projectPacking(e,garments)),syncVersion:await sync()};
+    const rows=await allUiEntities(ctx,"trip-plans");
+    const garments=await allUiEntities(ctx,"garments");
+    return {items:rows.filter(hasPackingList).map(e=>projectPacking(e,garments)),syncVersion:await sync()};
   }
   if(action==="listPlans"){
     const {month}=UI_READ_ARGS.listPlans.parse(args);
     const d=new Date(`${month}-01T12:00:00Z`);d.setUTCMonth(d.getUTCMonth()+1);d.setUTCDate(0);
-    const [plans,relations]=await Promise.all([allUiEntities(ctx,"outfit-plans",{startDate:month+"-01",endDate:d.toISOString().slice(0,10)}),uiRelations(ctx)]);
+    const plans=await allUiEntities(ctx,"outfit-plans",{startDate:month+"-01",endDate:d.toISOString().slice(0,10)});
+    const relations=await uiRelations(ctx);
     return {month,items:plans.map(e=>projectPlan(e,relations)),syncVersion:await sync()};
   }
   if(action==="getToday"){
     const {date=today()}=UI_READ_ARGS.getToday.parse(args);
-    const [plans,relations,trips]=await Promise.all([allUiEntities(ctx,"outfit-plans",{startDate:date,endDate:date}),uiRelations(ctx),allUiEntities(ctx,"trip-plans")]);
-    const rows=plans.map(e=>projectPlan(e,relations)), trip=trips.filter(e=>str(e.payload.endDate)>=date && (e.payload.packingEnabled===true||arr(e.payload.packingChecklist??e.payload.packingChecklistItems).length>0)).sort((a,b)=>str(a.payload.startDate).localeCompare(str(b.payload.startDate)))[0];
+    const plans=await allUiEntities(ctx,"outfit-plans",{startDate:date,endDate:date});
+    const relations=await uiRelations(ctx);
+    const trips=await allUiEntities(ctx,"trip-plans");
+    const rows=plans.map(e=>projectPlan(e,relations)), trip=trips.filter(e=>str(e.payload.endDate)>=date && hasPackingList(e)).sort((a,b)=>str(a.payload.startDate).localeCompare(str(b.payload.startDate)))[0];
     const pack=trip?projectPacking(trip,relations.garments):null;
     // Weather is enriched after the business read transaction by AgentWeatherService,
     // so its shared cache can safely perform separate provider writes.

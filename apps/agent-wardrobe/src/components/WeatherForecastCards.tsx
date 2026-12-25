@@ -39,7 +39,7 @@ export function WeatherAttributionDetails({entries,compact=false}:{entries:Weath
   })}
  </div>;
 }
-export function WeatherForecastCards({today,readAt}:{today:TodayView;readAt?:number}){
+export function WeatherForecastCards({today,readAt,onDisconnected}:{today:TodayView;readAt?:number;onDisconnected?:()=>void}){
  const cards=weatherCards(today);
  const [selected,setSelected]=useState<number|null>(null);
  return <section className="forecast-section today-weather-forecast" aria-label="未来三天天气">
@@ -70,6 +70,6 @@ export function WeatherForecastCards({today,readAt}:{today:TodayView;readAt?:num
    })}
   </div>
   <div className="forecast-footer"><WeatherAttributionDetails compact entries={collectWeatherAttribution(today)}/>{formatWeatherRefresh(readAt)&&<span>· {formatWeatherRefresh(readAt)} 刷新</span>}</div>
-  {selected!==null&&<WeatherDetailSheet today={today} cards={cards} selected={selected} onSelect={setSelected} onClose={()=>setSelected(null)}/>}
+  {selected!==null&&<WeatherDetailSheet today={today} cards={cards} selected={selected} onSelect={setSelected} onClose={()=>setSelected(null)} onDisconnected={onDisconnected}/>}
  </section>;
 }

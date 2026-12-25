@@ -253,6 +253,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.workspaceQueryService ?? new WorkspaceQueryService(),
     options.workspaceCommandService ?? new WorkspaceCommandService(),
     assetService,
+    { weather: options.agentWeatherService },
   );
   registerAiIntakeRoutes(app, sharedSessionService ?? new SessionService(), options.miniMaxIntakeService ?? new MiniMaxIntakeService());
   registerImageCropRoutes(app, sharedSessionService ?? new SessionService(), imageCropService);

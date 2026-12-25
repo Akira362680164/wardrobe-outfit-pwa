@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {useQuery,useQueryClient} from '@tanstack/react-query';
-import {ActionError,buildGarmentPatch,garmentToDraft,validateAttributeDraft,type AttributeDraft,type Garment,type GarmentPatch,type ReviewIssue,type ReviewStatus} from '../contract';
+import {ActionError,buildGarmentPatch,garmentToDraft,validateAttributeField,type AttributeDraft,type Garment,type GarmentPatch,type ReviewIssue,type ReviewStatus} from '../contract';
 import {dataSource,invalidateAllWardrobeQueries} from '../data';
 import {makeMutationId,copyText} from '../utils/helpers';
 import {createReviewPatch,reviewIssues,reviewValue,REVIEW_LABEL,reviewCandidates,reviewQuestion,restoreReviewField,confidencePercent,candidateValue,reviewPatchMatches} from '../utils/garmentReview';
@@ -59,8 +59,8 @@ export function GarmentReviewSheet({id,nextId,onNext,onClose,onOpenDetail,onToas
  };
  const confirmEdit=()=>{
    if(!session||!edit)return;
-   const err=validateAttributeDraft(edit.draft);if(err){setError(err);return;}
    const field=session.issues[edit.index].field;
+   const err=validateAttributeField(edit.draft,field);if(err){setError(err);return;}
    const changed=buildGarmentPatch(garmentToDraft(session.base),edit.draft);
    if(field==='colors'&&(edit.draft.colors.mode==='multicolor'?edit.draft.colors.primaries:edit.draft.colors.mode==='main_with_accent'?[edit.draft.colors.primary,...edit.draft.colors.accents]:[edit.draft.colors.primary]).includes('未标注')){setError('请选择实际颜色。');return;}
    if(!(field in changed)&&!(field==='legacy'&&Object.keys(changed).length)){setError('未更改此属性；如当前值正确，请选择确认。');return;}

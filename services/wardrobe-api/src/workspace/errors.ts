@@ -6,7 +6,7 @@ import { AuthApiError } from "../auth/registrations.js";
 export class WorkspaceApiError extends Error {
   constructor(
     readonly statusCode: number,
-    readonly code: "auth" | "conflict" | "server" | "not_found" | "image_upload" | "invalid_request" | "mutation_in_progress",
+    readonly code: "auth" | "conflict" | "server" | "not_found" | "image_upload" | "invalid_request" | "mutation_in_progress" | "mutation_conflict" | "precondition_failed",
     message: string,
     readonly retryable = false,
     readonly serverData?: unknown,

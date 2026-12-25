@@ -354,7 +354,7 @@
   },
   {
     "name": "updateGarment",
-    "description": "Patch a garment with its current expectedRevision; use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
+    "description": "Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, and aiStyleAdvice); use a unique stable clientMutationId and retry exactly the same request on transport failure. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -732,6 +732,18 @@
                 }
               ]
             },
+            "productUrl": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^https:\\/\\/[^\\s]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "notes": {
               "anyOf": [
                 {
@@ -755,6 +767,96 @@
                 "laundry",
                 "repair",
                 "archived"
+              ]
+            },
+            "formality": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "warmth": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "fitNotes": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 1000
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "aiStyleAdvice": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 1000
+                    },
+                    "scenes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 120
+                      },
+                      "maxItems": 10,
+                      "default": []
+                    },
+                    "pairingTips": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 400
+                      },
+                      "maxItems": 10,
+                      "default": []
+                    },
+                    "avoidTips": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 400
+                      },
+                      "maxItems": 10,
+                      "default": []
+                    },
+                    "generatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "summary"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
               ]
             },
             "measurements": {
@@ -1087,7 +1189,7 @@
   },
   {
     "name": "updateWishlistItem",
-    "description": "Update wishlist item attributes at its current revision, including valid garment category/subcategory combinations.",
+    "description": "Update wishlist item attributes (including optional public HTTPS productUrl and assessment) at its current revision, including valid garment category/subcategory combinations.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1465,6 +1567,18 @@
                 }
               ]
             },
+            "productUrl": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2048,
+                  "pattern": "^https:\\/\\/[^\\s]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "notes": {
               "anyOf": [
                 {
@@ -1590,7 +1704,7 @@
   },
   {
     "name": "updateOutfit",
-    "description": "Update one outfit's name or scene at its current revision.",
+    "description": "Update one outfit's name, scene, itemIds, favorite flag, or coverImage at its current revision. Changing itemIds preserves worn historical snapshots on already-worn plans. coverImage requires images:read (text-only edits do not); replacing preserves the previous cover in images[]; null removes the cover binding.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1619,6 +1733,182 @@
             "scene": {
               "type": "string",
               "maxLength": 200
+            },
+            "itemIds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "minItems": 1,
+              "maxItems": 50,
+              "uniqueItems": true
+            },
+            "favorite": {
+              "type": "boolean"
+            },
+            "coverImage": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "mimeType": {
+                      "type": "string",
+                      "enum": [
+                        "image/jpeg",
+                        "image/png",
+                        "image/webp"
+                      ]
+                    },
+                    "base64": {
+                      "type": "string",
+                      "minLength": 4,
+                      "maxLength": 11184812
+                    },
+                    "provenance": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "official_product",
+                              "type": "string"
+                            },
+                            "sourceUrl": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^https:\\/\\/[^\\s]+$"
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "sourceUrl"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "verified_retail",
+                              "type": "string"
+                            },
+                            "sourceUrl": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^https:\\/\\/[^\\s]+$"
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "sourceUrl"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "owner_photo",
+                              "type": "string"
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "ai_reconstruction",
+                              "type": "string"
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "sourceUrl": {
+                              "type": "string",
+                              "maxLength": 2048,
+                              "pattern": "^https:\\/\\/[^\\s]+$"
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "note"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "const": "ai_generated_outfit",
+                              "type": "string"
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 500
+                            },
+                            "checkedOn": {
+                              "type": "string",
+                              "format": "date"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "note"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "mimeType",
+                    "base64"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "additionalProperties": false
@@ -1825,6 +2115,196 @@
     }
   },
   {
+    "name": "updateImageProvenance",
+    "description": "Update or clear provenance metadata scoped to one exact owned (resource, entityId, assetId) binding at expectedRevision; requires images:read.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "resource": {
+          "type": "string",
+          "enum": [
+            "garments",
+            "outfits",
+            "wishlist"
+          ]
+        },
+        "entityId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "assetId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        },
+        "provenance": {
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "official_product",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "verified_retail",
+                      "type": "string"
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "sourceUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "owner_photo",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_reconstruction",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "sourceUrl": {
+                      "type": "string",
+                      "maxLength": 2048,
+                      "pattern": "^https:\\/\\/[^\\s]+$"
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "const": "ai_generated_outfit",
+                      "type": "string"
+                    },
+                    "note": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "checkedOn": {
+                      "type": "string",
+                      "format": "date"
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "note"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "resource",
+        "entityId",
+        "assetId",
+        "expectedRevision",
+        "clientMutationId",
+        "provenance"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
     "name": "appendGarmentImage",
     "description": "Append one verified original JPEG/PNG/WebP image (8 MiB max, standard base64) to an existing owned garment at its expectedRevision. makePrimary=true promotes the new image without deleting the previous primary or other images; false leaves current primary unchanged. Retry identical clientMutationId for the same action.",
     "inputSchema": {
@@ -2022,7 +2502,7 @@
   },
   {
     "name": "createOutfit",
-    "description": "Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage (8 MiB max, standard base64). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
+    "description": "Save a new owned outfit from unique existing garment UUIDs, source ai_generated or real_photo, name, optional scene and optional verified original JPEG/PNG/WebP coverImage up to 8 MiB (images:read required only when coverImage is included). Creates a collection, not a daily plan; use adoptRecommendation after saving to plan a date. Retry identical clientMutationId.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2232,7 +2712,7 @@
   },
   {
     "name": "createWishlistItem",
-    "description": "Save a new own wishlist item with verified category/colors/optional attributes and public product URL, optional owner-linked assessment and optional original image up to 8 MiB. Starts interested; setWishlistStatus purchased converts once without requiring a storage location. Same clientMutationId replays.",
+    "description": "Save a new own wishlist item with verified category/colors/optional attributes and public product URL, optional owner-linked assessment and optional original image up to 8 MiB (images:read required only when image is included). Starts interested; setWishlistStatus purchased converts once without requiring a storage location. Same clientMutationId replays.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2593,6 +3073,11 @@
             }
           ]
         },
+        "productUrl": {
+          "type": "string",
+          "maxLength": 2048,
+          "pattern": "^https:\\/\\/[^\\s]+$"
+        },
         "notes": {
           "anyOf": [
             {
@@ -2603,11 +3088,6 @@
               "type": "null"
             }
           ]
-        },
-        "productUrl": {
-          "type": "string",
-          "maxLength": 2048,
-          "pattern": "^https:\\/\\/[^\\s]+$"
         },
         "assessment": {
           "type": "object",
@@ -2882,7 +3362,7 @@
   },
   {
     "name": "upsertPackingList",
-    "description": "Create a private trip packing list (title/startDate/endDate; omit tripSlug/revision) or update an existing owner trip by tripSlug and expectedRevision. Items are incremental upserts; omit id for new item, existing id for edit. Omitted checked preserves prior check state. Explicit removeItemIds is the ONLY removal. Linked garmentId must be an owned UUID. No real travel booking.",
+    "description": "Create a private trip packing list (title/startDate/endDate; omit tripSlug/revision) or update an existing owner trip by tripSlug and expectedRevision. Supports optional weatherLocation (omit to preserve, null to clear, confirmed QWeather object to set travel city). Items are incremental upserts; omit id for new item, existing id for edit. Omitted checked preserves prior check state. Explicit removeItemIds is the ONLY removal. Re-enables a tombstoned packing list. Linked garmentId must be an owned UUID. No real travel booking.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2916,6 +3396,49 @@
         "locationSummary": {
           "type": "string",
           "maxLength": 500
+        },
+        "weatherLocation": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "locationId": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "displayName": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120
+                },
+                "timezone": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 64
+                },
+                "centroidLatitude": {
+                  "type": "number",
+                  "minimum": -90,
+                  "maximum": 90
+                },
+                "centroidLongitude": {
+                  "type": "number",
+                  "minimum": -180,
+                  "maximum": 180
+                }
+              },
+              "required": [
+                "locationId",
+                "displayName",
+                "timezone"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "items": {
           "type": "array",
@@ -2983,6 +3506,41 @@
         }
       },
       "required": [
+        "clientMutationId"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "deletePackingList",
+    "description": "Disable (tombstone) an existing packing list by tripSlug and expectedRevision without deleting the underlying trip-plans record or weatherLocation. Can be re-enabled later with upsertPackingList.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "tripSlug": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "expectedRevision": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "clientMutationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160,
+          "pattern": "^[A-Za-z0-9._:-]+$"
+        }
+      },
+      "required": [
+        "tripSlug",
+        "expectedRevision",
         "clientMutationId"
       ],
       "additionalProperties": false
@@ -3453,6 +4011,55 @@
       },
       "required": [
         "q"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    }
+  },
+  {
+    "name": "listWeatherOverrides",
+    "description": "List this owner's exact date weather location overrides within [startDate, endDate] (max 366 days, DB-only, paginated by cursor, no QWeather HTTP calls). Set includeCleared=true to include cleared tombstones; coordinates are never returned.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "startDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "endDate": {
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+        },
+        "cursor": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 50
+        },
+        "includeCleared": {
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "required": [
+        "startDate",
+        "endDate"
       ],
       "additionalProperties": false
     },

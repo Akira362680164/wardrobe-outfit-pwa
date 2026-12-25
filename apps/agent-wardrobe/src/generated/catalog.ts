@@ -941,8 +941,7 @@ export const COLOR_CATALOG = [
     "family": "common",
     "aliases": [
       "灰色",
-      "中灰",
-      "浅灰"
+      "中灰"
     ],
     "description": "中等明度灰。"
   },
@@ -1000,7 +999,6 @@ export const COLOR_CATALOG = [
     "family": "common",
     "aliases": [
       "蓝色",
-      "宝蓝",
       "钴蓝"
     ],
     "description": "普通中等明度蓝。"

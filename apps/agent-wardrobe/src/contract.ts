@@ -209,8 +209,10 @@ export interface SavedOutfit {
   revision: number;
   name: string;
   scene: string;
+  favorite?: boolean;
   source: OutfitSource;
   coverImage: ImageRef | null;
+  images?: ImageRef[];
   itemIds: string[];
   createdAt: string;
   updatedAt: string;
@@ -244,6 +246,7 @@ export interface PackingList {
   title: string;
   dates: string;
   locationSummary: string;
+  weatherLocation?: { locationId: string; displayName: string; timezone: string } | null;
   revision: number;
   items: PackingListItem[];
   updatedAt: string;
@@ -286,7 +289,7 @@ export interface WeatherForecast {
   date:string;
   city:string|null;
   locationId:string|null;
-  locationSource:'travel'|'temporary_override'|'home_city'|'default_city'|null;
+  locationSource:'travel'|'temporary_override'|'date_override'|'home_city'|'default_city'|null;
   availabilityReason:'available'|'locationless'|'forecast_out_of_range'|'provider_unavailable'|'insufficient_evidence';
   dayCondition?:string;
   nightCondition?:string;
@@ -315,7 +318,7 @@ export interface WeatherSummary {
   tempC: number;
   minC: number;
   maxC: number;
-  locationSource?: 'travel' | 'temporary_override' | 'home_city' | 'default_city' | null;
+  locationSource?: 'travel' | 'temporary_override' | 'date_override' | 'home_city' | 'default_city' | null;
   updatedAt?: string;
   stale?: boolean;
   feelsLikeC?: number;
@@ -336,6 +339,8 @@ export interface LatestPush {
 export interface TodayView {
   date: string;
   weather: WeatherSummary | null;
+  weatherLocationSettings?: Record<string, unknown>;
+  weatherStatus?: Record<string, unknown>;
   forecast?:WeatherForecast|null;
   forecastDays?:WeatherForecast[];
   weatherDetail?:WeatherDetail|null;
@@ -372,6 +377,10 @@ export type ErrorCode =
   | 'not_connected'
   | 'not_found'
   | 'revision_conflict'
+  | 'mutation_conflict'
+  | 'mutation_in_progress'
+  | 'precondition_failed'
+  | 'rate_limited'
   | 'validation'
   | 'server'
   | 'network';
@@ -767,32 +776,73 @@ export function buildWishlistPatch(initial: AttributeDraft, draft: AttributeDraf
   return buildCommonPatch(initial, draft);
 }
 
+export function getPrimaryImage(images?: readonly ImageRef[] | null): ImageRef | undefined {
+  if (!images || images.length === 0) return undefined;
+  return images.find((img) => img.isPrimary) ?? images[0];
+}
+
+export function getPrimaryImageIndex(images?: readonly ImageRef[] | null): number {
+  if (!images || images.length === 0) return 0;
+  const idx = images.findIndex((img) => img.isPrimary);
+  return idx >= 0 ? idx : 0;
+}
+
 export function validateAttributeDraft(draft: AttributeDraft): string | null {
   const name = draft.name.trim();
   if (!name) return '请填写名称';
-  if (name.length > 60) return '名称请控制在 60 字以内';
-  if (draft.colors.mode === 'main_with_accent' && draft.colors.accents.length > 2) {
-    return '辅色最多选择 2 个';
-  }
-  if (draft.colors.mode === 'multicolor' && (draft.colors.primaries.length < 2 || draft.colors.primaries.length > 3)) {
-    return '多色模式请选择 2 到 3 个主色';
-  }
-  const minC = parseOptionalNumber(draft.minC);
-  const maxC = parseOptionalNumber(draft.maxC);
-  if (draft.minC.trim() && (minC === undefined || minC < -20 || minC > 40)) {
-    return '最低适穿温度请在 -20°C 到 40°C 之间';
-  }
-  if (draft.maxC.trim() && (maxC === undefined || maxC < -20 || maxC > 40)) {
-    return '最高适穿温度请在 -20°C 到 40°C 之间';
-  }
-  if (minC !== undefined && maxC !== undefined && minC > maxC) {
-    return '最低温度不能高于最高温度';
-  }
+  if (name.length > 200) return '名称请控制在 200 字以内';
+  const colorErr = validateAttributeField(draft, 'colors');
+  if (colorErr) return colorErr;
+  const tempErr = validateAttributeField(draft, 'temperatureRange');
+  if (tempErr) return tempErr;
   if (draft.price.trim()) {
     const p = parseOptionalNumber(draft.price);
-    if (p === undefined || p < 0) return '价格请填写不小于 0 的数字';
+    if (p === undefined || p < 0 || p > 100_000_000) return '价格请填写 0 到 100000000 之间的数字';
   }
-  if (draft.material.trim().length > 40) return '材质请控制在 40 字以内';
-  if (draft.notes.trim().length > 200) return '备注请控制在 200 字以内';
+  const matErr = validateAttributeField(draft, 'material');
+  if (matErr) return matErr;
+  if (draft.notes.trim().length > 4000) return '备注请控制在 4000 字以内';
+  return null;
+}
+
+export function validateAttributeField(draft: AttributeDraft, field: ReviewField): string | null {
+  if (field === 'legacy') return validateAttributeDraft(draft);
+  if (field === 'name') {
+    const name = draft.name.trim();
+    if (!name) return '请填写名称';
+    if (name.length > 200) return '名称请控制在 200 字以内';
+    return null;
+  }
+  if (field === 'colors') {
+    if (draft.colors.mode === 'main_with_accent') {
+      if (draft.colors.accents.length < 1) return '主色+辅色模式请至少选择 1 个辅色';
+      if (draft.colors.accents.length > 8) return '辅色最多选择 8 个';
+    }
+    if (
+      draft.colors.mode === 'multicolor' &&
+      (draft.colors.primaries.length < 2 || draft.colors.primaries.length > 8)
+    ) {
+      return '多色模式请选择 2 到 8 个主色';
+    }
+    return null;
+  }
+  if (field === 'temperatureRange') {
+    const minC = parseOptionalNumber(draft.minC);
+    const maxC = parseOptionalNumber(draft.maxC);
+    if (draft.minC.trim() && (minC === undefined || minC < -100 || minC > 100)) {
+      return '最低适穿温度请在 -100°C 到 100°C 之间';
+    }
+    if (draft.maxC.trim() && (maxC === undefined || maxC < -100 || maxC > 100)) {
+      return '最高适穿温度请在 -100°C 到 100°C 之间';
+    }
+    if (minC !== undefined && maxC !== undefined && minC > maxC) {
+      return '最低温度不能高于最高温度';
+    }
+    return null;
+  }
+  if (field === 'material') {
+    if (draft.material.trim().length > 300) return '材质请控制在 300 字以内';
+    return null;
+  }
   return null;
 }

@@ -9,7 +9,7 @@ import Fastify from "fastify";
 import * as schema from "../src/db/schema.js";
 import { AgentOwnerAdmin } from "../src/agent/owner-admin.js";
 import { PersonalAgentGrantService } from "../src/agent/grants.js";
-import { AgentWeatherService } from "../src/agent/ui-weather.js";
+import { AgentWeatherService, WEATHER_READ_ARGS } from "../src/agent/ui-weather.js";
 import { registerPersonalAgentRoutes } from "../src/agent/routes.js";
 import { WorkspaceQueryService } from "../src/workspace/query-service.js";
 import { WorkspaceCommandService } from "../src/workspace/command-service.js";
@@ -54,7 +54,7 @@ const provider:QWeatherProviderLike={
   getNow:async id=>{providerCalls++;return {...meta,data:{observedAt:meta.updatedAt,temperatureC:values(id),feelsLikeC:values(id)-1,weatherCode:"101",weatherText:"多云"}};},
   getDaily:async id=>{providerCalls++;return {...meta,data:[testDate,"2026-12-25","2026-12-26"].map((date,offset)=>({date,temperatureMinC:values(id)-2+offset,temperatureMaxC:values(id)+1+offset,dayWeatherCode:"101",dayWeatherText:"多云",nightWeatherCode:"151",nightWeatherText:"多云"}))};},
   getHourly:async ()=>{throw Error("v7 hourly should not be called where v1 is supported")},
-  getHourlyDetailed:async loc=>{providerCalls++;const id=loc.locationId;return {...meta,updatedAt:"1970-01-01T00:00:00.000Z",sources:["https://developer.qweather.com/attribution.html"],license:[],data:[testDate,"2026-12-25","2026-12-26"].flatMap(d=>Array.from({length:24},(_,h)=>({time:new Date(d+"T"+String(h).padStart(2,"0")+":00:00+08:00").toISOString(),temperatureC:values(id),feelsLikeC:values(id)+h-12,weatherCode:"101",weatherText:"多云",providerTimestampUnknown:true as const,rainProbability:35,precipitationMm:0.3,windGustKph:36,uvIndex:2,humidity:71})))};},
+  getHourlyDetailed:async loc=>{providerCalls++;const id=loc.locationId;return {...meta,updatedAt:"1970-01-01T00:00:00.000Z",sources:["https://developer.qweather.com/attribution.html"],license:[],data:[testDate,"2026-12-25","2026-12-26"].flatMap(d=>Array.from({length:24},(_,h)=>({time:new Date(d+"T"+String(h).padStart(2,"0")+":00:00+08:00").toISOString(),temperatureC:values(id),feelsLikeC:values(id)+h-12,weatherCode:"101",weatherText:"多云",providerTimestampUnknown:true as const,sourceVersion:"v1" as const,rainProbability:35,precipitationMm:0.3,windGustKph:36,uvIndex:2,humidity:71})))};},
 };
 const resolver=new RecommendationContextResolver(pool,clock);
 const overview=new WeatherOverviewService({pool,resolver,provider,cache:new WeatherCacheService(new PostgresWeatherCacheRepository(pool),clock),clock});
@@ -142,7 +142,7 @@ describe("real token-only HTTP and MCP owner-scoped weather",()=>{
   const bad=await app.inject({method:"POST",url:"/api/agent/ui/actions",payload:{action:"getToday",args:dateArgs}});
   expect(bad.statusCode).toBe(401);
   const readCatalog=(await app.inject({method:"POST",url:"/wardrobe/mcp",headers:header(readOnly),payload:{jsonrpc:"2.0",id:1,method:"tools/list"}})).json().result.tools;
-  expect(readCatalog).toHaveLength(16);expect(readCatalog.some((t:any)=>t.name==="setWeatherLocation")).toBe(false);
+  expect(readCatalog).toHaveLength(17);expect(readCatalog.some((t:any)=>t.name==="setWeatherLocation")).toBe(false);
  });
  it("resolves three distinct cities per date in the real PostgreSQL token-only path with shared hourly cache and no future now requests",async()=>{
   const owner=await owners.approve({ownerKey:makeKey(),scopes:[...scopes]});
@@ -251,6 +251,149 @@ describe("real token-only HTTP and MCP owner-scoped weather",()=>{
    expect((await pool.query("select count(*)::int n from location_date_overrides where user_id=$1 and is_current=true",[uid])).rows[0].n).toBe(1);
    expect((await pool.query("select count(*)::int n from weather_exact_date_overrides where user_id=$1 and is_current=true",[uid])).rows[0].n).toBe(4);
   }finally{await pool.query("delete from users where id=$1",[owner.owner.id]);}
+ });
+
+ it("skips QWeather lookup on exact-date replay/conflict and honors approvedOwnersOnly mode boundary", async () => {
+  let geoLookups = 0;
+  const countingProvider: QWeatherProviderLike = {
+   ...provider,
+   getLocationById: async id => {
+    geoLookups++;
+    return provider.getLocationById(id);
+   },
+  };
+  const owner = await owners.approve({ ownerKey: makeKey(), scopes: [...scopes] });
+  const museUid = randomUUID();
+  let museGrantId = "";
+  try {
+   await pool.query("insert into users (id, display_name) values ($1, 'Synthetic Accounts User')", [museUid]);
+   const museGrant = await grants.create({ userId: museUid, client: "muse", label: "Accounts Muse", scopes: ["wardrobe:read", "wardrobe:write"] });
+   museGrantId = museGrant.grant.id;
+
+   const prodLoc = new WeatherLocationService(pool, countingProvider, clock, owner.grant.id, { approvedOwnersOnly: true });
+   const mutId = randomUUID();
+   const cmd = { date: "2026-12-28", locationId: "101210101", expectedRevision: 0, clientMutationId: mutId };
+   const first = await prodLoc.setDateOverride(owner.owner.id, cmd);
+   expect(first.revision).toBe(1);
+   expect(geoLookups).toBe(1);
+
+   // Replay and revision conflict must return BEFORE calling external QWeather
+   const replay = await prodLoc.setDateOverride(owner.owner.id, cmd);
+   expect(replay).toEqual(first);
+   await expect(prodLoc.setDateOverride(owner.owner.id, { ...cmd, clientMutationId: randomUUID() })).rejects.toMatchObject({ code: "revision_conflict" });
+   await expect(prodLoc.setDateOverride(owner.owner.id, { ...cmd, date: "2026-12-29" })).rejects.toMatchObject({ code: "mutation_conflict" });
+   expect(geoLookups).toBe(1);
+
+   // token-only (approvedOwnersOnly: true) rejects non-personal accounts grant
+   const prodMuseLoc = new WeatherLocationService(pool, countingProvider, clock, museGrantId, { approvedOwnersOnly: true });
+   await expect(prodMuseLoc.setDateOverride(museUid, { date: "2026-12-28", locationId: "101210101", expectedRevision: 0, clientMutationId: randomUUID() })).rejects.toMatchObject({ statusCode: 403 });
+   expect(geoLookups).toBe(1);
+
+   // accounts mode (approvedOwnersOnly: false) allows active muse grant
+   const accountsMuseLoc = new WeatherLocationService(pool, countingProvider, clock, museGrantId, { approvedOwnersOnly: false });
+   const accountsSaved = await accountsMuseLoc.setDateOverride(museUid, { date: "2026-12-28", locationId: "101210101", expectedRevision: 0, clientMutationId: randomUUID() });
+   expect(accountsSaved).toMatchObject({ date: "2026-12-28", revision: 1, location: { displayName: "杭州" } });
+   expect(geoLookups).toBe(2);
+  } finally {
+   await pool.query("delete from users where id = any($1::uuid[])", [[owner.owner.id, museUid]]);
+  }
+ });
+
+ it("lists exact-date weather overrides via DB-only pagination with owner isolation and includeCleared (G3)", async () => {
+  let geoLookups = 0;
+  const countingProvider: QWeatherProviderLike = {
+   ...provider,
+   getLocationById: async id => {
+    geoLookups++;
+    return provider.getLocationById(id);
+   },
+  };
+  const ownerA = await owners.approve({ ownerKey: makeKey(), scopes: [...scopes] });
+  const ownerB = await owners.approve({ ownerKey: makeKey(), scopes: [...scopes] });
+  try {
+   const weatherA = new AgentWeatherService({ provider: countingProvider, resolver, overview: {} as any, clock, getLocations: g => new WeatherLocationService(pool, countingProvider, clock, g) });
+   const grantA = { ...ownerA.grant, userId: ownerA.owner.id };
+   await weatherA.set(grantA, { kind: "date_override", date: "2027-01-05", locationId: "101210101", expectedRevision: 0, clientMutationId: randomUUID() });
+   await weatherA.set(grantA, { kind: "date_override", date: "2027-01-10", locationId: "101210401", expectedRevision: 0, clientMutationId: randomUUID() });
+   await weatherA.set(grantA, { kind: "date_override", date: "2027-01-15", locationId: "101020100", expectedRevision: 0, clientMutationId: randomUUID() });
+   await weatherA.set(grantA, { kind: "date_override", date: "2027-01-15", locationId: null, expectedRevision: 1, clientMutationId: randomUUID() });
+   const lookupsAfterSeed = geoLookups;
+
+   const page1 = await weatherA.listOverrides(ownerA.owner.id, { startDate: "2027-01-01", endDate: "2027-01-31", limit: 1, includeCleared: false }) as any;
+   expect(page1.items).toHaveLength(1);
+   expect(page1.items[0]).toMatchObject({ date: "2027-01-05", revision: 1, location: { locationId: "101210101", displayName: "杭州", timezone: "Asia/Shanghai" } });
+   expect(page1.items[0].location).not.toHaveProperty("centroidLatitude");
+   expect(page1.items[0].location).not.toHaveProperty("centroidLongitude");
+   expect(page1.nextCursor).toBe("2027-01-05");
+
+   const page2 = await weatherA.listOverrides(ownerA.owner.id, { startDate: "2027-01-01", endDate: "2027-01-31", cursor: page1.nextCursor, limit: 10, includeCleared: false }) as any;
+   expect(page2.items.map((x: any) => x.date)).toEqual(["2027-01-10"]);
+   expect(page2.nextCursor).toBeNull();
+
+   const withCleared = await weatherA.listOverrides(ownerA.owner.id, { startDate: "2027-01-01", endDate: "2027-01-31", limit: 10, includeCleared: true }) as any;
+   expect(withCleared.items.map((x: any) => x.date)).toEqual(["2027-01-05", "2027-01-10", "2027-01-15"]);
+   expect(withCleared.items[2]).toMatchObject({ date: "2027-01-15", revision: 2, location: null });
+
+   const other = await weatherA.listOverrides(ownerB.owner.id, { startDate: "2027-01-01", endDate: "2027-01-31", limit: 10, includeCleared: true }) as any;
+   expect(other.items).toEqual([]);
+
+   // Pure DB read: zero QWeather calls
+   expect(geoLookups).toBe(lookupsAfterSeed);
+   expect(WEATHER_READ_ARGS.listWeatherOverrides.safeParse({ startDate: "2027-01-01", endDate: "2028-02-01" }).success).toBe(false);
+  } finally {
+   await pool.query("delete from users where id = any($1::uuid[])", [[ownerA.owner.id, ownerB.owner.id]]);
+  }
+ });
+
+ it("serves all-v1 current/daily/hourly through PostgreSQL cache, refreshes legacy v7 rows single-flight, and never leaks 1970 sentinel", async () => {
+  const v1Calls = { current: 0, daily: 0, hourly: 0 };
+  const v1Provider: QWeatherProviderLike = {
+   ...provider,
+   getCurrent: async loc => {
+    v1Calls.current += 1;
+    return { updatedAt: "1970-01-01T00:00:00.000Z", sources: ["https://developer.qweather.com/attribution.html"], license: [], data: { observedAt: "2026-12-24T08:55:00.000Z", providerTimestampUnknown: true, sourceVersion: "v1", temperatureC: values(loc.locationId), feelsLikeC: values(loc.locationId) - 1, weatherCode: "101", weatherText: "多云" } };
+   },
+   getDailyV1: async loc => {
+    v1Calls.daily += 1;
+    return { updatedAt: "1970-01-01T00:00:00.000Z", sources: ["https://developer.qweather.com/attribution.html"], license: [], data: [testDate, "2026-12-25", "2026-12-26"].map((date, offset) => ({ date, providerTimestampUnknown: true, sourceVersion: "v1", temperatureMinC: values(loc.locationId) - 2 + offset, temperatureMaxC: values(loc.locationId) + 1 + offset, dayWeatherCode: "101", dayWeatherText: "多云", nightWeatherCode: "151", nightWeatherText: "多云", sunrise: "06:48", sunset: "16:59", uvIndex: 4 })) };
+   },
+   getHourlyDetailed: async loc => {
+    v1Calls.hourly += 1;
+    const id = loc.locationId;
+    return { updatedAt: "1970-01-01T00:00:00.000Z", sources: ["https://developer.qweather.com/attribution.html"], license: [], data: [testDate, "2026-12-25", "2026-12-26"].flatMap(d => Array.from({ length: 24 }, (_, h) => ({ time: new Date(d + "T" + String(h).padStart(2, "0") + ":00:00+08:00").toISOString(), temperatureC: values(id), feelsLikeC: values(id) + h - 12, weatherCode: "101", weatherText: "多云", providerTimestampUnknown: true as const, sourceVersion: "v1" as const, rainProbability: 20, precipitationMm: 0, windGustKph: 18, uvIndex: 1, humidity: 55 }))) };
+   },
+  };
+  const v1Overview = new WeatherOverviewService({ pool, resolver, provider: v1Provider, cache: new WeatherCacheService(new PostgresWeatherCacheRepository(pool), clock), clock });
+  const v1Weather = new AgentWeatherService({ provider: v1Provider, resolver, overview: v1Overview, clock, getLocations: g => new WeatherLocationService(pool, v1Provider, clock, g) });
+  const owner = await owners.approve({ ownerKey: makeKey(), scopes: [...scopes] });
+  const v1City = "101020100";
+  try {
+   // Seed a legacy v7 row (without sourceVersion: "v1") with a future expires_at.
+   await pool.query("delete from weather_cache where location_id = $1", [v1City]);
+   await pool.query(
+    `insert into weather_cache (provider,location_id,endpoint,lang,unit,payload,provider_updated_at,fetched_at,expires_at,stale_until,sources,license,target_local_date,status)
+     values ('qweather',$1,'now','zh','m',$2::jsonb,'2026-12-24T08:50:00.000Z','2026-12-24T08:50:00.000Z','2026-12-24T09:15:00.000Z','2026-12-24T11:00:00.000Z','["QWeather"]'::jsonb,'[]'::jsonb,'2026-12-24','positive')`,
+    [v1City, JSON.stringify({ observedAt: "2026-12-24T08:45:00.000Z", temperatureC: 99, weatherCode: "100", weatherText: "旧v7" })],
+   );
+   const data = await v1Weather.today(owner.owner.id, testDate, true);
+   expect(v1Calls).toEqual({ current: 1, daily: 1, hourly: 1 });
+   const json = JSON.stringify(data);
+   expect(json).not.toContain("1970-01-01");
+   expect(json).not.toContain("旧v7");
+   expect(data.weather).toMatchObject({ city: "上海", tempC: 8, observedAt: "2026-12-24T08:55:00.000Z" });
+   expect(data.weather).not.toHaveProperty("updatedAt");
+   expect(data.forecast).not.toHaveProperty("updatedAt");
+   expect(data.forecast).not.toHaveProperty("currentUpdatedAt");
+   expect(data.weatherDetail).not.toHaveProperty("hourlyUpdatedAt");
+   expect(data.weatherDetail).toMatchObject({ daily: { sunrise: "06:48", sunset: "16:59", uvIndex: 4 } });
+   expect((data.weatherStatus as any).timestampSource).toBe("fetched");
+   // Second call hits fresh v1 cache rows with zero extra upstream calls.
+   await v1Weather.today(owner.owner.id, testDate, true);
+   expect(v1Calls).toEqual({ current: 1, daily: 1, hourly: 1 });
+  } finally {
+   await pool.query("delete from weather_cache where location_id = $1", [v1City]);
+   await pool.query("delete from users where id = $1", [owner.owner.id]);
+  }
  });
 
 });

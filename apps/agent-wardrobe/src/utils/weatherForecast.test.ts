@@ -30,3 +30,24 @@ it('formats real UI refresh as clock only and refuses cross-date or city observa
  expect(matchingCurrentWeather(today,today.date,'B',today.date)).toBeNull();
  expect(matchingCurrentWeather({...today,date:'2027-01-01'},'2027-01-01','A',today.date)).toBeNull();
 });
+
+it('preserves omitted updatedAt/currentUpdatedAt for all-v1 TodayView while keeping fetchedAt and observedAt',()=>{
+ const v1Today:TodayView={
+  date:'2026-12-31',
+  weather:{city:'上海',condition:'多云',tempC:9,minC:5,maxC:11},
+  primary:null,backups:[],worn:null,nextTrip:null,latestPush:null,syncVersion:1,
+  forecastDays:[
+   {...create('2026-12-31','上海'),locationId:'101020100',dayCondition:'多云',nightCondition:'晴',minC:5,maxC:11,fetchedAt:'2026-12-31T01:00:00Z',currentTempC:9,currentFetchedAt:'2026-12-31T01:00:00Z',currentObservedAt:'2026-12-31T00:55:00Z'},
+   {...create('2027-01-01','杭州'),locationId:'101210101',dayCondition:'晴',nightCondition:'多云',minC:4,maxC:12,fetchedAt:'2026-12-31T01:00:00Z'},
+   {...create('2027-01-02','宁波'),locationId:'101210401',dayCondition:'阴',nightCondition:'小雨',minC:6,maxC:13,fetchedAt:'2026-12-31T01:00:00Z'},
+  ],
+ };
+ const cards=weatherCards(v1Today);
+ expect(cards[0].updatedAt).toBeUndefined();
+ expect(cards[0].currentUpdatedAt).toBeUndefined();
+ expect(cards[0].currentFetchedAt).toBe('2026-12-31T01:00:00Z');
+ expect(cards[0].currentObservedAt).toBe('2026-12-31T00:55:00Z');
+ expect(cards[1].updatedAt).toBeUndefined();
+ expect(cards[1].fetchedAt).toBe('2026-12-31T01:00:00Z');
+ expect(JSON.stringify(cards)).not.toContain('1970-01-01');
+});

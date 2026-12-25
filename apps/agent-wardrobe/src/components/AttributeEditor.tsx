@@ -34,6 +34,7 @@ export function AttributeEditor({
   reviewField?: ReviewField;
 }) {
   const [colorGroup, setColorGroup] = useState<string>(() => COLOR_HUE_GROUPS.find(g=>(g.colors as readonly string[]).includes(draft.colors.mode==="multicolor"?draft.colors.primaries[0]:draft.colors.primary))?.id ?? "neutral");
+  const [colorTarget, setColorTarget] = useState<'primary' | 'accent'>('accent');
   const activeGroup = useMemo(
     () => GARMENT_CATEGORY_CATALOG.find((g) => g.id === draft.category),
     [draft.category],
@@ -52,12 +53,13 @@ export function AttributeEditor({
     if (mode === 'single') {
       onChange({ ...draft, colors: { mode: 'single', primary: first } });
     } else if (mode === 'main_with_accent') {
+      setColorTarget(selectedColors.length > 1 ? 'accent' : 'accent');
       onChange({
         ...draft,
         colors: {
           mode: 'main_with_accent',
           primary: first,
-          accents: selectedColors.slice(1, 3),
+          accents: selectedColors.slice(1, 9),
         },
       });
     } else {
@@ -66,7 +68,7 @@ export function AttributeEditor({
         ...draft,
         colors: {
           mode: 'multicolor',
-          primaries: Array.from(new Set([first, second, ...selectedColors.slice(2)])).slice(0, 3),
+          primaries: Array.from(new Set([first, second, ...selectedColors.slice(2)])).slice(0, 8),
         },
       });
     }
@@ -77,28 +79,32 @@ export function AttributeEditor({
     if (draft.colors.mode === 'single') {
       next = { mode: 'single', primary: colorVal };
     } else if (draft.colors.mode === 'main_with_accent') {
-      if (draft.colors.primary === colorVal) {
-        return;
-      }
-      if (draft.colors.accents.includes(colorVal)) {
+      if (colorTarget === 'primary') {
+        if (draft.colors.primary === colorVal) return;
         next = {
           mode: 'main_with_accent',
-          primary: draft.colors.primary,
+          primary: colorVal,
           accents: draft.colors.accents.filter((c) => c !== colorVal),
         };
-      } else if (draft.colors.accents.length < 2) {
-        next = {
-          mode: 'main_with_accent',
-          primary: draft.colors.primary,
-          accents: [...draft.colors.accents, colorVal],
-        };
       } else {
-        // Rotate oldest accent while keeping total <= 3
-        next = {
-          mode: 'main_with_accent',
-          primary: draft.colors.primary,
-          accents: [draft.colors.accents[1], colorVal],
-        };
+        if (draft.colors.primary === colorVal) {
+          return;
+        }
+        if (draft.colors.accents.includes(colorVal)) {
+          next = {
+            mode: 'main_with_accent',
+            primary: draft.colors.primary,
+            accents: draft.colors.accents.filter((c) => c !== colorVal),
+          };
+        } else if (draft.colors.accents.length < 8) {
+          next = {
+            mode: 'main_with_accent',
+            primary: draft.colors.primary,
+            accents: [...draft.colors.accents, colorVal],
+          };
+        } else {
+          return;
+        }
       }
     } else {
       if (draft.colors.primaries.includes(colorVal)) {
@@ -107,7 +113,7 @@ export function AttributeEditor({
           mode: 'multicolor',
           primaries: draft.colors.primaries.filter((c) => c !== colorVal),
         };
-      } else if (draft.colors.primaries.length < 3) {
+      } else if (draft.colors.primaries.length < 8) {
         next = {
           mode: 'multicolor',
           primaries: [...draft.colors.primaries, colorVal],
@@ -130,7 +136,7 @@ export function AttributeEditor({
     const fallback = field === 'minC' ? 10 : 20;
     const base = raw ? Number(raw) : fallback;
     const safe = Number.isFinite(base) ? base : fallback;
-    const next = Math.max(-20, Math.min(40, safe + delta));
+    const next = Math.max(-100, Math.min(100, safe + delta));
     onChange({ ...draft, [field]: String(next) });
   };
 
@@ -146,12 +152,12 @@ export function AttributeEditor({
       {show("name") && <label className="form-field">
         <span className="form-label">
           <span>名称</span>
-          <span className="form-hint tabular">{draft.name.trim().length}/60</span>
+          <span className="form-hint tabular">{draft.name.trim().length}/200</span>
         </span>
         <input
           type="text"
           className="text-input"
-          maxLength={60}
+          maxLength={200}
           disabled={disabled}
           value={draft.name}
           onChange={(e) => onChange({ ...draft, name: e.target.value })}
@@ -222,7 +228,7 @@ export function AttributeEditor({
       {show("colors") && <div className="form-field">
         <span className="form-label">
           <span>颜色</span>
-          <span className="form-hint">总数上限 3 色</span>
+          <span className="form-hint">{draft.colors.mode === 'main_with_accent' ? '辅色 1–8 个' : draft.colors.mode === 'multicolor' ? '2–8 色' : '单色'}</span>
         </span>
         <div className="segmented" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
           {(
@@ -244,12 +250,22 @@ export function AttributeEditor({
           ))}
         </div>
         {draft.colors.mode === 'main_with_accent' ? (
-          <p className="muted-note">
-            主色：{draft.colors.primary}；辅色最多 2 个，点击色块增减。
-          </p>
+          <div className="stack-sm">
+            <div className="chip-row">
+              <button type="button" disabled={disabled} className={`chip ${colorTarget === 'primary' ? 'selected' : ''}`} onClick={() => setColorTarget('primary')}>
+                修改主色：{draft.colors.primary}
+              </button>
+              <button type="button" disabled={disabled} className={`chip ${colorTarget === 'accent' ? 'selected' : ''}`} onClick={() => setColorTarget('accent')}>
+                增减辅色（{draft.colors.accents.length}/8）
+              </button>
+            </div>
+            {draft.colors.accents.length === 0 ? (
+              <p className="muted-note">请至少选择 1 个辅色后再保存。</p>
+            ) : null}
+          </div>
         ) : draft.colors.mode === 'multicolor' ? (
           <p className="muted-note">
-            已选 {draft.colors.primaries.length}/3 色（至少保留 2 色）。
+            已选 {draft.colors.primaries.length}/8 色（至少保留 2 色）。
           </p>
         ) : null}
         <p className="muted-note">已选：{selectedColors.join(" / ") || "未标注"}</p>
@@ -404,7 +420,7 @@ export function AttributeEditor({
           <input
             type="text"
             className="text-input"
-            maxLength={40}
+            maxLength={300}
             disabled={disabled}
             value={draft.material}
             onChange={(e) => onChange({ ...draft, material: e.target.value })}
@@ -429,11 +445,11 @@ export function AttributeEditor({
       {!reviewField && <label className="form-field">
         <span className="form-label">
           <span>备注</span>
-          <span className="form-hint tabular">{draft.notes.length}/200</span>
+          <span className="form-hint tabular">{draft.notes.length}/4000</span>
         </span>
         <textarea
           className="text-area"
-          maxLength={200}
+          maxLength={4000}
           disabled={disabled}
           value={draft.notes}
           onChange={(e) => onChange({ ...draft, notes: e.target.value })}
