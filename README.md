@@ -18,6 +18,15 @@ AI agent 修改本项目代码前，必须先读取并遵守根目录 `AGENTS.md
 - 登录后从服务器读取完整衣橱，写入等待服务器事务确认
 - Android WebView 本机运行，通过配置的线上 API 读写，不依赖家里电脑或局域网服务
 
+## Wardora AI 衣橱 Skill
+
+面向现行 Wardora Agent/Muse 的通用业务规范（已经脱敏，和原应用代码分开维护）：
+
+- [精简阅读版](skills/muse-wardrobe-intake/OVERVIEW.md)：识别、找图、透明图处理、AI 忠实还原、入库、核对与穿搭流程。
+- [完整 Skill](skills/muse-wardrobe-intake/SKILL.md) 与 [四份参考资料](skills/muse-wardrobe-intake/README.md)：选图及图源、去背景与质检、AI 生成、交付与业务操作。
+
+这些文档不包含个人衣物、授权凭据或私有平台运行配置；工具能力和账号访问范围以实际授权为准。
+
 ## 本地运行
 
 ```bash
