@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {WEATHER_CONDITIONS,weatherScene} from './weatherScene';
-import {forecastFeels,weatherRange,validHours,hourLabel,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes,isCurrentNight,hourIsNight} from './weatherDetail';
+import {forecastFeels,weatherRange,validHours,hourLabel,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes,isCurrentNight,hourIsNight,defaultHourIndexForDay,resolveWeatherHeroState} from './weatherDetail';
 import type {WeatherForecast,WeatherDetail,WeatherHour} from '../contract';
 it('maps all 54 and eight night variants, separates partly from overcast, fallback static',()=>{
  expect(WEATHER_CONDITIONS.length).toBe(62);expect(new Set(WEATHER_CONDITIONS.map(c=>c[0])).size).toBe(62);
@@ -99,4 +99,46 @@ it('solar exact local dates, endpoints, and explicit future card across timezone
  expect(solarProgress({...base,timezone:'invalid',now:Date.parse('2026-12-25T13:46:00+08:00')})?.progress).toBeNull();
  expect(shiftDateKey('2026-02-29',1)).toBeNull();expect(shiftDateKey('2028-02-29',1)).toBe('2028-03-01');
  expect(solarProgress({...base,date:'2026-02-30'})).toBeNull();
+});
+
+it('defaultHourIndexForDay picks first daytime hour for future days and 0 for today',()=>{
+ const hours:WeatherHour[]=[
+  {time:'2026-12-26T00:00:00+08:00',localTime:'00:00',tempC:3.26,feelsLikeC:-0.35,condition:'少云',weatherCode:'102',isNight:true},
+  {time:'2026-12-26T06:00:00+08:00',localTime:'06:00',tempC:1.08,feelsLikeC:-2.42,condition:'晴',weatherCode:'100',isNight:true},
+  {time:'2026-12-26T08:00:00+08:00',localTime:'08:00',tempC:0.6,feelsLikeC:-2.82,condition:'晴',weatherCode:'100',isNight:false},
+  {time:'2026-12-26T10:00:00+08:00',localTime:'10:00',tempC:1.47,feelsLikeC:-2.27,condition:'晴',weatherCode:'100',isNight:false},
+  {time:'2026-12-26T22:00:00+08:00',localTime:'22:00',tempC:-1.45,feelsLikeC:-4.92,condition:'晴',weatherCode:'100',isNight:true},
+ ];
+ expect(defaultHourIndexForDay(hours,true,'06:46','17:00')).toBe(0);
+ expect(defaultHourIndexForDay(hours,false,'06:46','17:00')).toBe(2);
+ expect(defaultHourIndexForDay([],false,'06:46','17:00')).toBe(0);
+});
+
+it('resolveWeatherHeroState switches Hero temp, icon code, and day/night state with clicked hour',()=>{
+ const forecast={date:'2026-12-26',city:'宁波',locationId:'101210401',locationSource:'date_override',availabilityReason:'available',dayCondition:'晴',nightCondition:'晴',dayWeatherCode:'100',nightWeatherCode:'100',minC:-2,maxC:4,attribution:null} as WeatherForecast;
+ const baseArgs={date:'2026-12-26',todayDetail:false,observed:false,currentTemp:undefined,currentFeels:undefined,currentCondition:'晴',currentCode:'100',currentNight:false,forecast,range:'-2～4°',sunrise:'06:46',sunset:'17:00'};
+
+ const daily=resolveWeatherHeroState({...baseArgs,activeHour:null});
+ expect(daily).toMatchObject({mode:'daily',night:false,tempText:'-2～4°',isRange:true,condition:'晴',nightCondition:'晴',resetLabel:undefined});
+
+ const h00=resolveWeatherHeroState({...baseArgs,activeHour:{time:'2026-12-26T00:00:00+08:00',localTime:'00:00',tempC:3.26,condition:'少云',weatherCode:'102',isNight:true}});
+ expect(h00).toMatchObject({mode:'hour',code:'102',night:true,tempText:'3°',condition:'少云',resetLabel:'返回全天'});
+ expect(weatherScene(h00.code,h00.night)).toMatchObject({scene:'partly',night:true});
+
+ const h08=resolveWeatherHeroState({...baseArgs,activeHour:{time:'2026-12-26T08:00:00+08:00',localTime:'08:00',tempC:0.6,condition:'晴',weatherCode:'100',isNight:false}});
+ expect(h08).toMatchObject({mode:'hour',code:'100',night:false,tempText:'1°',isRange:false,resetLabel:'返回全天'});
+ expect(weatherScene(h08.code,h08.night)).toMatchObject({scene:'sun',night:false});
+
+ const h10=resolveWeatherHeroState({...baseArgs,activeHour:{time:'2026-12-26T10:00:00+08:00',localTime:'10:00',tempC:1.47,condition:'晴',weatherCode:'100',isNight:false}});
+ expect(h10).toMatchObject({mode:'hour',code:'100',night:false,tempText:'1°'});
+ expect(weatherScene(h10.code,h10.night)).toMatchObject({scene:'sun',night:false});
+
+ const h22=resolveWeatherHeroState({...baseArgs,activeHour:{time:'2026-12-26T22:00:00+08:00',localTime:'22:00',tempC:-1.45,condition:'晴',weatherCode:'100',isNight:true}});
+ expect(h22).toMatchObject({mode:'hour',code:'100',night:true,tempText:'-1°',resetLabel:'返回全天'});
+ expect(weatherScene(h22.code,h22.night)).toMatchObject({scene:'night',night:true});
+
+ const todayObs=resolveWeatherHeroState({...baseArgs,date:'2026-12-25',todayDetail:true,observed:true,currentTemp:6,currentFeels:3,currentNight:true,activeHour:null});
+ expect(todayObs).toMatchObject({mode:'observed',night:true,tempText:'6°',resetLabel:undefined});
+ const todayPick=resolveWeatherHeroState({...baseArgs,date:'2026-12-25',todayDetail:true,observed:true,currentTemp:6,currentFeels:3,currentNight:true,activeHour:{time:'2026-12-25T10:00:00+08:00',localTime:'10:00',tempC:9,condition:'晴',weatherCode:'100',isNight:false}});
+ expect(todayPick).toMatchObject({mode:'hour',night:false,tempText:'9°',resetLabel:'返回实况'});
 });

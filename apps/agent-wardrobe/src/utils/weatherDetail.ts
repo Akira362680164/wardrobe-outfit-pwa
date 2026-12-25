@@ -163,6 +163,91 @@ export function hourIsNight(hour:WeatherHour,sunrise?:string,sunset?:string):boo
  return isClockTimeNight(label,sunrise,sunset);
 }
 
+export function defaultHourIndexForDay(hours:WeatherHour[],today:boolean,sunrise?:string,sunset?:string):number{
+ if(!hours.length||today)return 0;
+ const idx=hours.findIndex(h=>!hourIsNight(h,sunrise,sunset));
+ return idx>=0?idx:0;
+}
+
+export interface WeatherHeroState{
+ mode:'hour'|'observed'|'daily';
+ code:string|undefined;
+ night:boolean;
+ tempText:string;
+ isRange:boolean;
+ condition:string|undefined;
+ nightCondition:string|undefined;
+ timeSubtitle:string;
+ resetLabel:string|undefined;
+ feelsLikeC:number|undefined;
+ precipitationProbability:number|undefined;
+ precipitationMm:number|undefined;
+}
+
+export function resolveWeatherHeroState(args:{
+ date:string;
+ todayDetail:boolean;
+ observed:boolean;
+ currentTemp:number|undefined;
+ currentFeels:number|undefined;
+ currentCondition:string|undefined;
+ currentCode:string|undefined;
+ currentNight:boolean;
+ forecast:WeatherForecast;
+ range:string|null;
+ activeHour:WeatherHour|null;
+ sunrise?:string;
+ sunset?:string;
+}):WeatherHeroState{
+ if(args.activeHour){
+  const h=args.activeHour;
+  return {
+   mode:'hour',
+   code:h.weatherCode,
+   night:hourIsNight(h,args.sunrise,args.sunset),
+   tempText:displayTemperature(h.tempC)+'°',
+   isRange:false,
+   condition:h.condition,
+   nightCondition:undefined,
+   timeSubtitle:`${args.date} · 当地 ${hourLabel(h)} 预报`,
+   resetLabel:args.observed?'返回实况':'返回全天',
+   feelsLikeC:isWeatherNumber(h.feelsLikeC)?h.feelsLikeC:undefined,
+   precipitationProbability:isWeatherNumber(h.precipitationProbability)?h.precipitationProbability:undefined,
+   precipitationMm:isWeatherNumber(h.precipitationMm)?h.precipitationMm:undefined,
+  };
+ }
+ if(args.observed){
+  return {
+   mode:'observed',
+   code:args.currentCode,
+   night:args.currentNight,
+   tempText:displayTemperature(args.currentTemp!)+'°',
+   isRange:false,
+   condition:args.currentCondition,
+   nightCondition:undefined,
+   timeSubtitle:`${args.date} · 当前实况`,
+   resetLabel:undefined,
+   feelsLikeC:args.currentFeels,
+   precipitationProbability:undefined,
+   precipitationMm:undefined,
+  };
+ }
+ return {
+  mode:'daily',
+  code:args.forecast.dayWeatherCode,
+  night:false,
+  tempText:args.range??'暂无温区',
+  isRange:true,
+  condition:args.forecast.dayCondition,
+  nightCondition:args.forecast.nightCondition,
+  timeSubtitle:`${args.date} · 逐日预报`,
+  resetLabel:undefined,
+  feelsLikeC:undefined,
+  precipitationProbability:undefined,
+  precipitationMm:undefined,
+ };
+}
+
 // Only actual local solar times and an observation timestamp can convert a daytime code at night.
 export function observedAtNight(time:string|undefined,timezone:string|undefined|null,sunrise:string|undefined,sunset:string|undefined):boolean{
  if(!time||!timezone||!sunrise||!sunset||!/^\d{2}:\d{2}$/.test(sunrise)||!/^\d{2}:\d{2}$/.test(sunset)||sunrise>=sunset)return false;
