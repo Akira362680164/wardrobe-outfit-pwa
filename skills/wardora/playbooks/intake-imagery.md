@@ -45,5 +45,7 @@
 - `create_garment`：唯一 UUID `clientMutationId`、符合 schema 的 `payload`，可选一张主图（JPEG/PNG/WebP ≤8 MiB 解码字节，禁内嵌 data URI/受保护键）。先达标主图后留档原照 `appendGarmentImage(makePrimary:false)`；无合格图可仅录可信属性，不把低质原照挂为首图（首次 append 自动成主图）。原证据保留在当前授权私有处；记录真实待补原因，不虚构数据库字段。
 - 已有衣物换图使用 `appendGarmentImage(makePrimary:true)`，已有绑定图切换用 `setPrimaryImage`，更正来源用 `updateImageProvenance`；真实 ID、最新 revision、稳定 mutation ID，保留原照与旧图，不删除重建。
 - 回读 `getGarment` 核对属性、revision、主图 assetId/provenance 与缩略/原图；`getWardrobeImage` 按真实资源+实体+资产+variant 读取，每块至多 1 MiB，续传 nextOffset/expectedSha256，验证 chunkSha256、总长度、SHA256、MIME 和解码。
-- **Muse 有 Space**：Agent 通过连接器取得当前 owner 的一致快照（`getSyncVersion` 前后相同），缓存需包含实际页面消费的缩略/详情原图；只按需取当前展示所需的 original，不将大图随全量 DTO 一次推送。用现有私有缓存键 (resource,entityId,assetId,variant) 与 verified 路径，校验字节后 staging 原子发布，保全 outbox。Space action 不假设能直连连接器；路径有值不代表 bytes 已到。列表、详情和深浅底实际打开检查；若原图未取到可使用已验证缩略图作为明确降级预览（不假装原图），否则标图片待同步。必要时参照 Release Muse 包 `host-reference/image-paths/` 检查缺失路径与缓存；仅适配现有已认证读路径，禁止猜 ID/公开 URL/降低权限。
+- **Muse Space 图片预同步（硬门禁）**：页面点击不能唤醒 Agent。首次同步、手动刷新及每次相关新增/改图/批量复核后，发布投影前必须枚举所有已投影可访问图：衣物 `images[]`（详情轮播每一张，非仅主图）、种草图、套装封面及已绑定推荐图；预先缓存对应 **thumbnail + original**，绝不等用户打开详情才拉原图。缺图/旧缓存也要补齐，只有经验证且版本一致的缓存可复用。
+- **执行**：Agent 通过 MCP 分块取图、校验后写入现有 owner/Space 私有缓存键 (resource,entityId,assetId,variant)，按现有宿主上限分批上传（不把大图塞进全量 DTO），核对缓存实际 bytes/长度/hash/MIME、路径和解码。用 `getSyncVersion` 前后确认一致，staging 后原子发布投影，保全 outbox；失败不重复入库、不绕过额度/权限。不存在可用图片的单品无需伪造。
+- **完成门禁**：刷新真实列表、详情、轮播及套装/种草图，验证从缓存直接读取两种变体（Agent 不需再查询连接器）；分别统计必需/已就绪/缺失原图及缩略图。只缺一张原图也必须标「图片待同步」，保留可用旧投影/明确降级缩略预览，不得报全部同步或把缩略 bytes 冒充原图。必要时参照 Muse 包 `host-reference/image-paths/` 核对路径；禁止猜 ID、外链或放宽权限。
 - **交付口径**：分别统计资料已入库、封面合格并可见、图片待补（质量/证据）、图片待同步（缓存/展示）、属性待本人核对（具体字段）；只有各项真实验证才报完成。既有不合格主图可暂留作证据，但逐件报告未完成原因与下一步，不静默通过。Dot 直读不需要 Muse 投影步骤，仍验真实页面。

@@ -99,15 +99,16 @@
 {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"getWardrobeImage","arguments":{"resource":"garments","entityId":"<业务 UUID>","assetId":"<图像 UUID>","variant":"thumbnail","limitBytes":1048576}}}
 ```
 
-- resource: garments / outfits / wishlist；variant 默认 thumbnail；original 按需；offset 默认0；limitBytes 1–1,048,576，默认为该上限。
+- resource: garments / outfits / wishlist；variant 默认 thumbnail；读取原图须显式传 original；offset 默认0；limitBytes 1–1,048,576，默认为该上限。
 - `structuredContent.data` 包含 resource/entityId/assetId/variant/mimeType/totalBytes/offset/length/sha256/chunkSha256/nextOffset/base64。sha256 是完整真实内容的 hash；chunkSha256 是本块 bytes 的 hash。服务器读完受限文件并验证完整哈希才返回该块。完成且整图只需一块时额外返回 MCP 原生 image content；分块数据绝不能当独立 JPEG/PNG 来解码展示。
 - 如 nextOffset 非 null，保持其余参数不变，传 `offset:nextOffset`、`expectedSha256:首块 sha256` 继续，直到 null。每块验证 base64 decode 后 bytes 长度/hash，按 offset 顺序拼接并校验总长度/完整 hash；如果 hash 变化或图片解绑，放弃之前的半份并重新获取。
 - 每次最大 1 MiB 解码块，完整图片安全支持16MiB 内文件，覆盖现有8MiB录入和15MiB存储上限。实际测试3.3MiB PNG跨4块组装；连同 JSON text/structuredContent/可选原生 image 后，整个新 MCP tool result 预算9MiB，低于10MiB上限。不是通过暴露公网带token URL来传图。
-- 缓存仅保存当前私人 Space 授权范围的图片；按 owner/Space 内的 resource+entityId+assetId+variant 和 SHA256 验证、去重。删衣物或解绑时清理失效投影。列表优先缩略图；详情若消费 original 则由 Agent 按需分块取回并验证后发布，不能假定 Space action 可直接同步调用连接器。已验证缩略图仅可作为明确降级预览，不能冒充原图字节。原图不得扩散到公共存储。
+- **Muse Space 预同步必需两种变体**：页面点击没有唤醒 Agent 调连接器的能力。首次/手动/增量刷新时，发布当前 owner 可访问的投影前预缓存全部衣物轮播图片、种草图、套装封面与已绑定的推荐图（thumbnail + original），逐项补缺，复用已校验且版本匹配的缓存。不得等详情点击、仅缓存缩略图或把缩略图 bytes 冒充原图。
+- 私有缓存使用 owner/Space 内的 resource+entityId+assetId+variant 和 SHA256；逐块取回、校验并按现有宿主容量分批写入，禁止将大量 base64 随 DTO 一次发布。删衣物或解绑时清理失效投影。无授权/资源失败时记录缺失项，图片状态为待同步（或无合格主图时待补），可保留明确降级预览但不标全部成功；不得扩散至公共存储。
 
 ## 5. Muse Space 异步缓存/Outbox
 
-- 以 `getSyncVersion` 开始并结束一次刷新。读取现有所有授权 DTO（包含可选 measurements 原样投影），至少按 listGarments.nextCursor 拉完全部页，月份计划按需读取；详情图与父实体保持绑定。所有记录 revision 与返回 syncVersion 原样保存，不伪造服务端版本。前后两次 syncVersion 不同则本次读取不是一致快照，重新读取/重建 staging projection，全部通过后原子发布缓存。
+- 以 `getSyncVersion` 开始并结束一次刷新。读取现有所有授权 DTO（包含可选 measurements 原样投影），至少按 listGarments.nextCursor 拉完全部页，月份计划按需读取；详情图与父实体保持绑定。所有记录 revision 与返回 syncVersion 原样保存，不伪造服务端版本。前后两次 syncVersion 不同则本次读取不是一致快照，重新读取/重建 staging projection，预同步所需两个图片变体并验证可读后原子发布；清楚区分资料版本和图片就绪率，缺图不报完全同步。
 - Space 页面只允许记录待确认操作（pending），包括原 action name、参数、clientMutationId、expectedRevision、发起时间、状态。不要预写权威数据或标记“已成功”。Muse Agent 拉取 pending，调用对应 MCP tool；收到成功的权威 DTO 后回写投影并标为已提交，暂时不可用/版本冲突保留待重试/冲突提示。
 - 不主动开启公网账户注册，不增设私有后端第二份业务库、缓存服务或队列。用户暂未要求定时任务。真实 Muse Space → connector 不能同步调用是用户实际核验的限制；本服务只提供经授权的直接 MCP 业务入口。
 

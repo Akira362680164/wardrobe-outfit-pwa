@@ -13,10 +13,10 @@
 ## 保留现有二进制图片路由安全边界
 现有私有 `GET ./wardrobe-assets/...` 处理器必须继续执行可信 owner/space 校验、当前有效权限和实体/资产绑定验证。缓存键是在已隔离的 owner+space 范围内的 (resource,entityId,assetId,variant) 四元组；不要只查 assetId、把 A 的实体名套 B 的图，勿允许删除/解绑/其他 owner 的数据回读，勿放宽访问或绕过绑定。`images_cache` 现有 bytes/base64、mimeType、sha256、assetId、variant 按原格式使用；发布缓存前 decode 验证真实 bytes、byteLength、SHA-256，核对与实际 tool 返回 resource/entityId/assetId/variant 一致。
 - 缩略图向权威 MCP getWardrobeImage 请求 variant=thumbnail 并将后端原生 WebP 字节原样放入该键；禁止重新裁图、用原PNG假冒thumb、修改 MIME、错把base64字符串当字节或误将图块当整图。合法后端兼容路径明确指 original 时，应从其真实 original 键取值，不是假装是 thumbnail。
-- 原图按需读取，仅用真实 getWardrobeImage 每块最多1MiB 并用 nextOffset、expectedSha256 连续取回，逐块和总长度/hash 验证后组装；支持现存8MiB录入图片。宿主报告其实际 JSON 安全上限约10MiB（较大约12MiB失败），分块传递、逐批投影而非把大量原图/base64拼进单个超大请求。不可把 token/ref/图片外发。
+- 页面无法触发 Agent，**原图必须与缩略图一起在发布投影前预同步**（包含衣物轮播每张、种草图、套装封面和已绑定推荐图；首次、手动、增量均补缺），仅用真实 getWardrobeImage 每块最多1MiB 并用 nextOffset、expectedSha256 连续取回，逐块和总长度/hash 验证后组装；支持现存8MiB录入图片。宿主报告其实际 JSON 安全上限约10MiB（较大约12MiB失败），分块传递、逐批预缓存而非把大量原图/base64拼进单个超大请求；已验证且版本相同的缓存复用，宿主不支持分块写入则明确记录阻塞，不绕过上限。不可把 token/ref/图片外发。
 - 只接受实际已允许的 JPEG/PNG/WebP 二进制 MIME 与一致内容；不提供 HTML、SVG、重定向、外部 URL 或带秘密的链接；无对应当前缓存、被删/解绑、无授权应返回既有结构化 not_found/not_connected，不能把任意200 HTTP/假占位图片当成功。现有 pruneImages 机制保留，publishWardrobeProjection 原 replace 全量与 upsert/deletions 增量发布语义不变。未拿到对应原图时不能让该键返回另一个变体的 bytes。
 - 不需要迁移、重置缓存、重新入库、批量重处理已有衣物、重新授权、申请新Token或增设定时任务。本人已修复宿主则只做只读回归，不重复安装参考代码。
 
 ## 可执行离线测试与实际宿主只读验收
 `node --test ensure-image-urls-reference.test.mjs` 为合成 UUID/DTO 的本地参考实现测试：合法路径不改、缺失补回、错误ID/外链/错归属拒绝、实体各自ID、嵌套单品、无图授权不处理、原响应错误/写 action 不改、业务版本/weather/measurements等字段不会丢失。
-实际适配后由现有权威只读查询+既有图片缓存读取检查：当前 owner 的已有 DTO 含可用路径、返回 MIME/长度/sha 对应实际资产；列表缩略图可见，详情原图及真实拼贴正常，暂无图则诚实占位；用全合成测试 fixture 核对错误或脱离绑定的路由拒绝，不修改真实用户数据。报告已核实的当前图片/路径数量（若 owner 同意），不要输出身份/图片数据/哈希以外秘密；不可声明仅本地参考函数测试就是正式 Muse 验收。
+实际适配后由现有权威只读查询+既有图片缓存读取检查：当前 owner 的已有 DTO 含可用路径、返回 MIME/长度/sha 对应实际资产；列表缩略图、详情轮播全部原图和真实拼贴均从已预同步缓存可见，无 Agent 临时取图；任何缺失变体必须报图片待同步（无合格源图才是待补），不能以有路径或可见缩略图宣称完全同步；用全合成测试 fixture 核对错误或脱离绑定的路由拒绝，不修改真实用户数据。报告已核实的当前图片/路径数量（若 owner 同意），不要输出身份/图片数据/哈希以外秘密；不可声明仅本地参考函数测试就是正式 Muse 验收。

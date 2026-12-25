@@ -17,7 +17,7 @@
    - 解压前必须校验下载文件 SHA256 与 `SHA256SUMS.txt`、`release-manifest.json` 完全一致；不一致立即中止。
    - 若宿主环境无法直连 GitHub，请用户从同一 Release 页面下载对应资产上传，继续执行相同的 SHA256 校验与原位更新。
 4. **原位覆盖公共层，严守私有态隔离**：
-   - **Muse Space / 独立账号**：保留既有 Space ID、个人独立 Token 与投影缓存；先保全 `outbox` 中所有 `pending` / `conflict` / `failed` 状态，禁止丢弃或重复提交。仅升级 Skill 不动 Space 前端、宿主和缓存；明确全量升级才用 `frontend-dist/` 原位替换前端静态资源。停用旧 `muse-wardrobe-intake`，用 `skills/wardora/` 原位替换 Skill；刷新连接器 `tools/list` 并核对工具数等于 `manifest.toolCount`（按当前授权 scope）。
+   - **Muse Space / 独立账号**：保留既有 Space ID、个人独立 Token 与投影缓存；先保全 `outbox` 中所有 `pending` / `conflict` / `failed` 状态，禁止丢弃或重复提交。仅升级 Skill 不动 Space 前端、宿主和已有缓存；若同时要求修复图片同步，按录入 Playbook 的双变体预同步门禁补齐缺失缓存，不改权威业务数据；明确全量升级才用 `frontend-dist/` 原位替换前端静态资源。停用旧 `muse-wardrobe-intake`，用 `skills/wardora/` 原位替换 Skill；刷新连接器 `tools/list` 并核对工具数等于 `manifest.toolCount`（按当前授权 scope）。
    - **Dot Site**：保留既有私有 Site ID、真实 `.openai/hosting.json`、域名、插件绑定与全部 Secrets（包内 `.openai/hosting.example.json`、`dist/.openai/hosting.json` 与 `.env.example` 均为脱敏占位符，**严禁覆盖真实 `.openai/hosting.json`**）。覆盖 `dist/client/`、`dist/server/` 及 Worker 源码，运行 `node --test tests/worker.test.mjs`，原位热更新 Site 并刷新插件工具目录。
    - **通用红线**：不新建 Space/Site、不换 Token、不跨用户复用凭据、不重置业务数据、不新建或启用任何定时任务。
 5. **升级后只读验收与汇报**：
