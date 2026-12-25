@@ -66,3 +66,5 @@ apps/dot-worker/.openai/hosting.json
 apps/dot-worker/dist/
 release-dist/
 MINIMAX_BRANCH_HANDOFF.md
+__pycache__/
+*.pyc

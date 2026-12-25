@@ -138,6 +138,31 @@ export function formatDurationMinutes(minutes:number):string{
  return h?h+'小时'+(m?m+'分':''):m+'分';
 }
 
+export function isClockTimeNight(localHHMM:string|undefined,sunrise:string|undefined,sunset:string|undefined):boolean{
+ if(!localHHMM||!sunrise||!sunset||!/^\d{2}:\d{2}$/.test(localHHMM)||!/^\d{2}:\d{2}$/.test(sunrise)||!/^\d{2}:\d{2}$/.test(sunset)||sunrise>=sunset)return false;
+ return localHHMM<sunrise||localHHMM>=sunset;
+}
+
+export function isCurrentNight(args:{isNight?:boolean;timezone?:string|null;sunrise?:string;sunset?:string;observedAt?:string;now?:number}):boolean{
+ if(args.timezone&&args.sunrise&&args.sunset&&/^\d{2}:\d{2}$/.test(args.sunrise)&&/^\d{2}:\d{2}$/.test(args.sunset)&&args.sunrise<args.sunset){
+  const clock=localClock(args.now??Date.now(),args.timezone);
+  if(clock){
+   const totalMin=Math.floor(clock.minutes);
+   const hh=String(Math.floor(totalMin/60)%24).padStart(2,'0');
+   const mm=String(totalMin%60).padStart(2,'0');
+   return isClockTimeNight(`${hh}:${mm}`,args.sunrise,args.sunset);
+  }
+ }
+ if(typeof args.isNight==='boolean')return args.isNight;
+ return observedAtNight(args.observedAt,args.timezone,args.sunrise,args.sunset);
+}
+
+export function hourIsNight(hour:WeatherHour,sunrise?:string,sunset?:string):boolean{
+ if(typeof hour.isNight==='boolean')return hour.isNight;
+ const label=hourLabel(hour);
+ return isClockTimeNight(label,sunrise,sunset);
+}
+
 // Only actual local solar times and an observation timestamp can convert a daytime code at night.
 export function observedAtNight(time:string|undefined,timezone:string|undefined|null,sunrise:string|undefined,sunset:string|undefined):boolean{
  if(!time||!timezone||!sunrise||!sunset||!/^\d{2}:\d{2}$/.test(sunrise)||!/^\d{2}:\d{2}$/.test(sunset)||sunrise>=sunset)return false;

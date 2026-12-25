@@ -1,10 +1,28 @@
 import {it,expect} from 'vitest';
 import {WEATHER_CONDITIONS,weatherScene} from './weatherScene';
-import {forecastFeels,weatherRange,validHours,hourLabel,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes} from './weatherDetail';
+import {forecastFeels,weatherRange,validHours,hourLabel,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes,isCurrentNight,hourIsNight} from './weatherDetail';
 import type {WeatherForecast,WeatherDetail,WeatherHour} from '../contract';
-it('maps all 54 and six night variants, fallback static',()=>{
- expect(WEATHER_CONDITIONS.length).toBe(60);expect(new Set(WEATHER_CONDITIONS.map(c=>c[0])).size).toBe(60);
- expect(weatherScene('305').scene).toBe('rain');expect(weatherScene('302').scene).toBe('thunder');expect(weatherScene('150').scene).toBe('night');expect(weatherScene('unrecognized').scene).toBe('unknown');
+it('maps all 54 and eight night variants, separates partly from overcast, fallback static',()=>{
+ expect(WEATHER_CONDITIONS.length).toBe(62);expect(new Set(WEATHER_CONDITIONS.map(c=>c[0])).size).toBe(62);
+ expect(weatherScene('305').scene).toBe('rain');expect(weatherScene('302').scene).toBe('thunder');expect(weatherScene('150')).toMatchObject({scene:'night',night:true});expect(weatherScene('unrecognized')).toMatchObject({scene:'unknown',night:false});
+ expect(weatherScene('102')).toMatchObject({scene:'partly',density:'light',night:false});
+ expect(weatherScene('103')).toMatchObject({scene:'partly',density:'medium',night:false});
+ expect(weatherScene('104')).toMatchObject({scene:'cloud',density:'high',night:false});
+ expect(weatherScene('456')).toMatchObject({scene:'mix',night:true});
+ expect(weatherScene('457')).toMatchObject({scene:'snow',night:true});
+ expect(weatherScene('100',true)).toMatchObject({scene:'night',night:true});
+ expect(weatherScene('101',true)).toMatchObject({scene:'cloud',night:true});
+ expect(weatherScene('400',true)).toMatchObject({scene:'snow',night:true});
+});
+
+it('resolves current and hourly day/night from live local clock, explicit flag, or omits on polar missing astro',()=>{
+ expect(isCurrentNight({timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05',now:Date.parse('2026-12-25T17:30:00+08:00')})).toBe(true);
+ expect(isCurrentNight({timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05',now:Date.parse('2026-12-25T12:00:00+08:00')})).toBe(false);
+ expect(isCurrentNight({isNight:true})).toBe(true);
+ expect(isCurrentNight({timezone:'Asia/Shanghai'})).toBe(false);
+ expect(hourIsNight({time:'2026-12-25T22:00:00+08:00',localTime:'22:00',tempC:5,condition:'晴',weatherCode:'100',isNight:true},'06:53','17:05')).toBe(true);
+ expect(hourIsNight({time:'2026-12-25T22:00:00+08:00',localTime:'22:00',tempC:5,condition:'晴',weatherCode:'100'},'06:53','17:05')).toBe(true);
+ expect(hourIsNight({time:'2026-12-25T14:00:00+08:00',localTime:'14:00',tempC:10,condition:'晴',weatherCode:'100'},'06:53','17:05')).toBe(false);
 });
 it('shows only complete 13 sample local feels range and real forecast temp',()=>{
  const f={minC:-15,maxC:-2,feelsLikeRange:{minC:-18,maxC:-4,sampleCount:13,fromLocalTime:'07:00',throughLocalTime:'19:00'}} as WeatherForecast;

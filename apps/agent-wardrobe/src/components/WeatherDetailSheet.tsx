@@ -5,7 +5,7 @@ import {dataSource} from '../data';
 import {OverlaySheet,ErrorBlock} from './UiPrimitives';
 import {weatherScene} from '../utils/weatherScene';
 import {WeatherArt,WeatherIcon} from './WeatherArt';
-import {isWeatherNumber,weatherRange,forecastFeels,hourLabel,validHours,observedAtNight,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes} from '../utils/weatherDetail';
+import {isWeatherNumber,weatherRange,forecastFeels,hourLabel,validHours,isCurrentNight,hourIsNight,displayTemperature,formatWind,solarProgress,shiftDateKey,formatDurationMinutes} from '../utils/weatherDetail';
 import {collectWeatherAttribution,forecastReason,formatWeatherUpdate,matchingCurrentWeather} from '../utils/weatherForecast';
 import {WeatherAttributionDetails} from './WeatherForecastCards';
 import {matchedAirQuality,airQualityMeter,uvMeter,isChinaAirQuality,WHO_UV_ATTRIBUTION} from '../utils/weatherAirQuality';
@@ -134,7 +134,11 @@ export function WeatherDetailSheet({today,cards,selected,onSelect,onClose,onDisc
  const condition=observed?selectedForecast.currentCondition??fresh?.condition??cached?.condition:selectedForecast.dayCondition;
  const code=observed?selectedForecast.currentWeatherCode??fresh?.weatherCode??cached?.weatherCode:selectedForecast.dayWeatherCode;
  const range=weatherRange(selectedForecast);
- const night=Boolean(observed&&observedAtNight(selectedForecast.currentObservedAt,verifiedDetail?.timezone,verifiedDetail?.daily?.sunrise,verifiedDetail?.daily?.sunset));
+ const activeSunrise=verifiedDetail?.daily?.sunrise??selectedForecast.sunrise;
+ const activeSunset=verifiedDetail?.daily?.sunset??selectedForecast.sunset;
+ const activeTimezone=verifiedDetail?.timezone??selectedForecast.timezone;
+ const night=Boolean(observed&&isCurrentNight({isNight:selectedForecast.currentIsNight??fresh?.isNight??cached?.isNight,timezone:activeTimezone,sunrise:activeSunrise,sunset:activeSunset,observedAt:selectedForecast.currentObservedAt}));
+ const heroScene=weatherScene(code,night);
  const futureFeels=!todayDetail?forecastFeels(selectedForecast):null;
  const hours=validHours(verifiedDetail,todayDetail);
  const [hourIndex,setHourIndex]=useState(0);
@@ -150,7 +154,7 @@ export function WeatherDetailSheet({today,cards,selected,onSelect,onClose,onDisc
   <div className="wd-detail stack">
    <div className="wd-date-tabs" role="tablist" aria-label="天气日期">{cards.map((f,i)=><button type="button" role="tab" aria-selected={selected===i} key={f.date||i} onClick={()=>onSelect(i)}><strong>{label[i]}</strong><span>{f.city??'城市待确认'}</span></button>)}</div>
    <div className="wd-detail-scroll stack">
-   <section className="wd-hero" data-scene={weatherScene(code,night).scene} aria-label="当天实际天气">
+   <section className="wd-hero" data-scene={heroScene.scene} data-night={heroScene.night?'true':'false'} aria-label="当天实际天气">
     <WeatherArt code={code} night={night}/>
     <div className="wd-hero-info">
      <div className="wd-hero-city">{selectedForecast.city??'城市待确认'} · {label[selected]}</div>
@@ -167,7 +171,7 @@ export function WeatherDetailSheet({today,cards,selected,onSelect,onClose,onDisc
    {!!hours.length&&<>
      <div className="row-between"><strong className="section-title">逐小时预报</strong><span className="muted-note">当地时间 · 横滑查看更多</span></div>
      <section className="wd-hour-wrapper" aria-label="逐小时气温和降水">
-       <div className="wd-hours" ref={rail} tabIndex={0}>{hours.map((h,i)=><button type="button" key={h.time} className="wd-hour tabular" aria-pressed={index===i} aria-label={hourLabel(h)+' '+h.condition+' '+displayTemperature(h.tempC)+'°'} onClick={()=>pick(i)}><span>{hourLabel(h)}</span><WeatherIcon code={h.weatherCode} size={24}/><strong>{displayTemperature(h.tempC)}°</strong>{isWeatherNumber(h.feelsLikeC)&&<span>体感 {displayTemperature(h.feelsLikeC)}°</span>}{isWeatherNumber(h.precipitationProbability)&&<span>{h.precipitationProbability}%</span>}{isWeatherNumber(h.precipitationMm)&&<span>{h.precipitationMm} mm</span>}</button>)}</div>
+       <div className="wd-hours" ref={rail} tabIndex={0}>{hours.map((h,i)=>{const hNight=hourIsNight(h,activeSunrise,activeSunset);return <button type="button" key={h.time} className="wd-hour tabular" aria-pressed={index===i} aria-label={hourLabel(h)+' '+h.condition+' '+displayTemperature(h.tempC)+'°'} onClick={()=>pick(i)}><span>{hourLabel(h)}</span><WeatherIcon code={h.weatherCode} night={hNight} size={24}/><strong>{displayTemperature(h.tempC)}°</strong>{isWeatherNumber(h.feelsLikeC)&&<span>体感 {displayTemperature(h.feelsLikeC)}°</span>}{isWeatherNumber(h.precipitationProbability)&&<span>{h.precipitationProbability}%</span>}{isWeatherNumber(h.precipitationMm)&&<span>{h.precipitationMm} mm</span>}</button>;})}</div>
        <p className="muted-note wd-hour-note">{hourlyTime?'预报更新 '+hourlyTime:hourlyFetched?'预报获取 '+hourlyFetched:'预报时间未提供'}{verifiedDetail?.hourlyStale?' · 缓存资料':''} · 北京时间</p>
      </section>
      <div className="row-between"><strong className="section-title">温度与降水趋势</strong><span className="muted-note">点击选择时段</span></div>

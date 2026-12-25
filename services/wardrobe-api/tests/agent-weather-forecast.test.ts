@@ -154,4 +154,45 @@ describe("hourly target-city timezone boundaries",()=>{
   expect(result.forecastDays![1]?.feelsLikeRange).not.toHaveProperty("updatedAt");
   expect(result.forecastDays![1]?.feelsLikeRange).toMatchObject({fetchedAt});
  });
+
+ it("projects authoritative isNight/currentIsNight/sunrise/sunset/timezone after sunset and omits isNight when astro data is missing",async()=>{
+  const eveningClock=()=>new Date("2026-12-25T09:30:00.000Z"); // 17:30 Asia/Shanghai
+  const evTs=eveningClock().toISOString();
+  const resolver={resolve:async(userId:string,date:string)=>resolveRecommendationContextSnapshot({userId,targetDate:date,contextResolvedAt:evTs,travelPlans:[],overrides:[],profiles:[{userId,isCurrent:true,supersededAt:null,location:cities.shanghai}]})};
+  const makeCache=(withAstro:boolean)=>({get:async(key:any)=>({
+   freshness:"fresh" as const,
+   updatedAt:"1970-01-01T00:00:00.000Z",
+   fetchedAt:evTs,
+   expiresAt:"2026-12-25T12:00:00.000Z",
+   staleUntil:"2026-12-25T18:00:00.000Z",
+   sources:["https://developer.qweather.com/attribution.html"],
+   license:[],
+   data:key.endpoint==="daily"?days.map(d=>({...daily(d,10),providerTimestampUnknown:true,sourceVersion:"v1",...(withAstro?{sunrise:"06:53",sunset:"17:05"}:{})})):
+    key.endpoint==="now"?{observedAt:"2026-12-25T09:20:00.000Z",providerTimestampUnknown:true,sourceVersion:"v1",temperatureC:7,feelsLikeC:5,weatherCode:"100",weatherText:"晴"}:
+    Array.from({length:48},(_,idx)=>{const d=idx<24?today:tomorrow;const h=idx%24;return {time:d+"T"+String(h).padStart(2,"0")+":00:00+08:00",providerTimestampUnknown:true,sourceVersion:"v1",temperatureC:6,feelsLikeC:4,weatherCode:"100",weatherText:"晴"};}),
+  })});
+
+  const withAstroWeather=new AgentWeatherService({resolver,overview:new WeatherOverviewService({resolver,cache:makeCache(true),provider:{} as any,clock:eveningClock}),provider:{} as any,clock:eveningClock,getLocations:()=>({getProfile:async()=>({homeCity:cities.shanghai,revision:1}),getOverride:async()=>({override:null,revision:0})} as any)});
+  const nightRes=await withAstroWeather.today("night-fixture",today,true);
+  expect(nightRes.weather).toMatchObject({isNight:true});
+  expect(nightRes.forecast).toMatchObject({timezone:"Asia/Shanghai",sunrise:"06:53",sunset:"17:05",currentIsNight:true});
+  expect(nightRes.forecastDays![1]).not.toHaveProperty("currentIsNight");
+  const todayHours=new Map(nightRes.weatherDetail!.hours.map((h:any)=>[h.localTime,h.isNight]));
+  expect(todayHours.get("18:00")).toBe(true);
+  expect(todayHours.get("22:00")).toBe(true);
+
+  const tomorrowRes=await withAstroWeather.today("night-fixture",tomorrow,true);
+  const tomorrowHours=new Map(tomorrowRes.weatherDetail!.hours.map((h:any)=>[h.localTime,h.isNight]));
+  expect(tomorrowHours.get("05:00")).toBe(true);
+  expect(tomorrowHours.get("07:00")).toBe(false);
+  expect(tomorrowHours.get("14:00")).toBe(false);
+  expect(tomorrowHours.get("18:00")).toBe(true);
+  expect(tomorrowHours.get("22:00")).toBe(true);
+
+  const noAstroWeather=new AgentWeatherService({resolver,overview:new WeatherOverviewService({resolver,cache:makeCache(false),provider:{} as any,clock:eveningClock}),provider:{} as any,clock:eveningClock,getLocations:()=>({getProfile:async()=>({homeCity:cities.shanghai,revision:1}),getOverride:async()=>({override:null,revision:0})} as any)});
+  const polarRes=await noAstroWeather.today("polar-fixture",today,true);
+  expect(polarRes.weather).not.toHaveProperty("isNight");
+  expect(polarRes.forecast).not.toHaveProperty("currentIsNight");
+  expect(polarRes.weatherDetail!.hours[0]).not.toHaveProperty("isNight");
+ });
 });

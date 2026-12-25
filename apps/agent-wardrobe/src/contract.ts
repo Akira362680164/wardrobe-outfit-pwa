@@ -263,7 +263,7 @@ export interface WeatherFeelsLikeRange {
   updatedAt?:string;fetchedAt:string;stale:boolean;attribution:WeatherAttribution;
 }
 export interface WeatherHour {
-  time:string;localTime:string;tempC:number;condition:string;weatherCode:string;
+  time:string;localTime:string;tempC:number;condition:string;weatherCode:string;isNight?:boolean;
   feelsLikeC?:number;precipitationProbability?:number;precipitationMm?:number;
   windSpeedKph?:number;windGustKph?:number;windDirectionDeg?:number;windScale?:string|number;humidity?:number;uvIndex?:number;
 }
@@ -289,12 +289,15 @@ export interface WeatherForecast {
   date:string;
   city:string|null;
   locationId:string|null;
+  timezone?:string|null;
   locationSource:'travel'|'temporary_override'|'date_override'|'home_city'|'default_city'|null;
   availabilityReason:'available'|'locationless'|'forecast_out_of_range'|'provider_unavailable'|'insufficient_evidence';
   dayCondition?:string;
   nightCondition?:string;
   dayWeatherCode?:string;
   nightWeatherCode?:string;
+  sunrise?:string;
+  sunset?:string;
   minC?:number;
   maxC?:number;
   precipitationMm?:number;
@@ -309,6 +312,7 @@ export interface WeatherForecast {
   currentUpdatedAt?:string;
   currentFetchedAt?:string;
   currentObservedAt?:string;
+  currentIsNight?:boolean;
   currentStale?:boolean;
   attribution:WeatherAttribution|null;
 }
@@ -323,6 +327,7 @@ export interface WeatherSummary {
   stale?: boolean;
   feelsLikeC?: number;
   weatherCode?: string;
+  isNight?: boolean;
   attribution?: WeatherAttribution | null;
 }
 

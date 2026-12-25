@@ -151,6 +151,9 @@ export class AgentWeatherService implements AgentWeatherServiceLike {
       // Existing real-time summary stays numeric and unchanged for actual today.
       // Never put now temperatures into a selected future wardrobe date.
       const current=date===actualToday&&selected.currentObservation?selected.currentObservation:undefined;
+      const nowIso=this.clock().toISOString();
+      const todayDay=selected.dailyForecast.day?.date===date?selected.dailyForecast.day:undefined;
+      const currentIsNight=current&&context?.targetTimezone?isLocalClockNight(localTime(nowIso,context.targetTimezone),todayDay?.sunrise,todayDay?.sunset):undefined;
       const whole=evidence.currentTemperatureC!==undefined&&evidence.temperatureMinC!==undefined&&evidence.temperatureMaxC!==undefined;
       const weather=date===actualToday&&overview.availabilityReason==="available"&&location&&whole?{
         city:location.displayName,condition:evidence.summary,tempC:evidence.currentTemperatureC,minC:evidence.temperatureMinC,maxC:evidence.temperatureMaxC,
@@ -158,11 +161,12 @@ export class AgentWeatherService implements AgentWeatherServiceLike {
         ...(knownOverviewUpdatedAt?{updatedAt:knownOverviewUpdatedAt}:{}),
         ...(latestOverviewFetchedAt?{fetchedAt:latestOverviewFetchedAt}:{}),
         ...(current?.now.observedAt?{observedAt:current.now.observedAt}:{}),
+        ...(currentIsNight===undefined?{}:{isNight:currentIsNight}),
         stale:freshness.some(x=>x.freshness==="stale"),
         ...(evidence.currentFeelsLikeC===undefined?{}:{feelsLikeC:evidence.currentFeelsLikeC}),
         ...(evidence.weatherCode===undefined?{}:{weatherCode:evidence.weatherCode}),attribution:overview.attribution??null,
       }:null;
-      const forecast=projectForecast(date,context,source,selected.dailyForecast,current,date===actualToday?undefined:hourly);
+      const forecast=projectForecast(date,context,source,selected.dailyForecast,current,date===actualToday?undefined:hourly,currentIsNight);
       return {weather,weatherLocationSettings,weatherStatus,forecast,...(includeWeatherDetail?{weatherDetail:{...projectDetail(date,context,selected.dailyForecast,hourly!),...await this.airQuality.detail(context,date,actualToday)}}:{}),...(extras?{forecastDays:[forecast,...await extras]}:{})};
     }catch{
       // A malformed legacy aggregate must not discard an independently valid daily
@@ -225,7 +229,7 @@ function plusCalendarDays(date:string,offset:number){
   return new Date(Date.parse(date+"T12:00:00Z")+offset*86400000).toISOString().slice(0,10);
 }
 
-function projectForecast(date:string,context:ResolvedRecommendationContext|undefined,source:ReturnType<typeof citySource>,daily:DailyForecastEvidence,current?:ResolvedOverviewWithForecast["currentObservation"],hourly?:HourlyForecastEvidence){
+function projectForecast(date:string,context:ResolvedRecommendationContext|undefined,source:ReturnType<typeof citySource>,daily:DailyForecastEvidence,current?:ResolvedOverviewWithForecast["currentObservation"],hourly?:HourlyForecastEvidence,currentIsNight?:boolean){
   const location=context?.resolvedLocation;
   const day=daily.day?.date===date?daily.day:undefined;
   // The daily fields and their cache timestamp are not derived from current
@@ -236,13 +240,19 @@ function projectForecast(date:string,context:ResolvedRecommendationContext|undef
   }:dayAttribution??currentAttribution??null;
   const feelsLikeRange=!current&&context&&hourly?projectFeelsLikeRange(context,hourly):undefined;
   return {date,city:location?.displayName??null,locationId:location?.locationId??null,locationSource:source,availabilityReason:day?"available":daily.availabilityReason==="available"?"insufficient_evidence":daily.availabilityReason,
+    ...(context?.targetTimezone?{timezone:context.targetTimezone}:{}),
     ...(day?{dayCondition:day.dayWeatherText,nightCondition:day.nightWeatherText,dayWeatherCode:day.dayWeatherCode,nightWeatherCode:day.nightWeatherCode,minC:day.temperatureMinC,maxC:day.temperatureMaxC,
+      ...(day.sunrise?{sunrise:day.sunrise}:{}),...(day.sunset?{sunset:day.sunset}:{}),
       ...(day.precipitationMm===undefined?{}:{precipitationMm:day.precipitationMm}),...(daily.providerUpdatedAt?{updatedAt:daily.providerUpdatedAt}:{}),fetchedAt:daily.fetchedAt,stale:daily.stale}:{}),
     ...(current?{currentTempC:current.now.temperatureC,...(current.now.feelsLikeC===undefined?{}:{currentFeelsLikeC:current.now.feelsLikeC}),currentCondition:current.now.weatherText,currentWeatherCode:current.now.weatherCode,
-      ...(current.providerUpdatedAt?{currentUpdatedAt:current.providerUpdatedAt}:{}),currentFetchedAt:current.fetchedAt,currentObservedAt:current.now.observedAt,currentStale:current.stale}:{}),
+      ...(current.providerUpdatedAt?{currentUpdatedAt:current.providerUpdatedAt}:{}),currentFetchedAt:current.fetchedAt,currentObservedAt:current.now.observedAt,...(currentIsNight===undefined?{}:{currentIsNight}),currentStale:current.stale}:{}),
     ...(feelsLikeRange?{feelsLikeRange}:{}),attribution:feelsLikeRange?combineAttribution(attribution??undefined,feelsLikeRange.attribution):attribution};
 }
 
+function isLocalClockNight(clockHHMM:string|undefined,sunrise:string|undefined,sunset:string|undefined):boolean|undefined{
+  if(!clockHHMM||!sunrise||!sunset||!/^\d{2}:\d{2}$/.test(clockHHMM)||!/^\d{2}:\d{2}$/.test(sunrise)||!/^\d{2}:\d{2}$/.test(sunset)||sunrise>=sunset)return undefined;
+  return clockHHMM<sunrise||clockHHMM>=sunset;
+}
 function localTime(time:string,timezone:string){
   return new Intl.DateTimeFormat("en-GB",{timeZone:timezone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(time));
 }
@@ -260,9 +270,13 @@ function combineAttribution(a:DailyForecastEvidence["attribution"],b:HourlyForec
 }
 function projectDetail(date:string,context:ResolvedRecommendationContext|undefined,daily:DailyForecastEvidence,hourly:HourlyForecastEvidence){
   const day=daily.day?.date===date?daily.day:undefined, timezone=context?.targetTimezone;
-  const hours=timezone?(hourly.hours??[]).map(h=>({time:h.time,localTime:localTime(h.time,timezone),tempC:h.temperatureC,feelsLikeC:h.feelsLikeC,
-    condition:h.weatherText,weatherCode:h.weatherCode,precipitationProbability:h.rainProbability,precipitationMm:h.precipitationMm,
-    windSpeedKph:h.windSpeedKph,windGustKph:h.windGustKph,windDirectionDeg:h.windDirectionDeg,windScale:h.windScale,humidity:h.humidity,uvIndex:h.uvIndex})):[];
+  const hours=timezone?(hourly.hours??[]).map(h=>{
+    const hhmm=localTime(h.time,timezone);
+    const hourNight=isLocalClockNight(hhmm,day?.sunrise,day?.sunset);
+    return {time:h.time,localTime:hhmm,tempC:h.temperatureC,feelsLikeC:h.feelsLikeC,
+      condition:h.weatherText,weatherCode:h.weatherCode,...(hourNight===undefined?{}:{isNight:hourNight}),precipitationProbability:h.rainProbability,precipitationMm:h.precipitationMm,
+      windSpeedKph:h.windSpeedKph,windGustKph:h.windGustKph,windDirectionDeg:h.windDirectionDeg,windScale:h.windScale,humidity:h.humidity,uvIndex:h.uvIndex};
+  }):[];
   return {date,city:context?.resolvedLocation?.displayName??null,locationId:context?.resolvedLocation?.locationId??null,timezone:timezone??null,
     availabilityReason:hourly.availabilityReason,hours,
     ...(day?{daily:{sunrise:day.sunrise,sunset:day.sunset,uvIndex:day.uvIndex,precipitationMm:day.precipitationMm,

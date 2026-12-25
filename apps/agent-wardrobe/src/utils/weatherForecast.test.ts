@@ -51,3 +51,21 @@ it('preserves omitted updatedAt/currentUpdatedAt for all-v1 TodayView while keep
  expect(cards[1].fetchedAt).toBe('2026-12-31T01:00:00Z');
  expect(JSON.stringify(cards)).not.toContain('1970-01-01');
 });
+
+it('propagates timezone/sunrise/sunset from forecastDays and isolates currentIsNight to today card only',()=>{
+ const nightToday:TodayView={
+  date:'2026-12-25',
+  weather:{city:'杭州',condition:'晴',tempC:6,minC:3,maxC:9,isNight:true},
+  primary:null,backups:[],worn:null,nextTrip:null,latestPush:null,syncVersion:1,
+  forecastDays:[
+   {...create('2026-12-25','杭州'),locationId:'101210101',timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05',currentTempC:6,currentCondition:'晴',currentWeatherCode:'100',currentIsNight:true},
+   {...create('2026-12-26','宁波'),locationId:'101210401',timezone:'Asia/Shanghai',sunrise:'06:46',sunset:'17:00',dayCondition:'晴',dayWeatherCode:'100',currentIsNight:true},
+   {...create('2026-12-27','上海'),locationId:'101020100',timezone:'Asia/Shanghai',sunrise:'06:50',sunset:'16:57',dayCondition:'多云',dayWeatherCode:'101'},
+  ],
+ };
+ const cards=weatherCards(nightToday);
+ expect(cards[0]).toMatchObject({timezone:'Asia/Shanghai',sunrise:'06:53',sunset:'17:05',currentIsNight:true});
+ expect(cards[1]).toMatchObject({timezone:'Asia/Shanghai',sunrise:'06:46',sunset:'17:00'});
+ expect(cards[1].currentIsNight).toBeUndefined();
+ expect(cards[2].currentIsNight).toBeUndefined();
+});

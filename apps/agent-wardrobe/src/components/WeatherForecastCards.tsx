@@ -1,7 +1,7 @@
 import {useState} from 'react';
 import {WeatherDetailSheet} from './WeatherDetailSheet';
 import {WeatherIcon} from './WeatherArt';
-import {weatherRange,forecastFeels,isWeatherNumber,shortWeatherCondition,displayTemperature} from '../utils/weatherDetail';
+import {weatherRange,forecastFeels,isWeatherNumber,isCurrentNight,shortWeatherCondition,displayTemperature} from '../utils/weatherDetail';
 import type {TodayView,WeatherAttribution} from '../contract';
 import {weatherCards,collectWeatherAttribution,forecastReason,formatWeatherRefresh,matchingCurrentWeather,validAttributionUrl} from '../utils/weatherForecast';
 
@@ -52,10 +52,11 @@ export function WeatherForecastCards({today,readAt,onDisconnected}:{today:TodayV
     const date=f.date?f.date.slice(5).replace('-','/'):'';
     const range=weatherRange(f),code=observed?f.currentWeatherCode??matching?.weatherCode:f.dayWeatherCode;
     const condition=observed?f.currentCondition??matching?.condition:f.dayCondition;
+    const cardNight=observed&&isCurrentNight({isNight:f.currentIsNight??matching?.isNight,timezone:f.timezone,sunrise:f.sunrise,sunset:f.sunset,observedAt:f.currentObservedAt});
     return <button type="button" key={f.date||i} className="forecast-card" aria-label={'查看'+DAY_LABEL[i]+' '+(f.city??'城市待确认')+' 天气详情'} onClick={()=>setSelected(i)}>
       <div className="forecast-card-heading"><strong title={f.city??"城市待确认"}>{f.city??"城市待确认"}</strong><span className="tabular">{DAY_LABEL[i]} {date}</span></div>
       <div className="wd-day-visual" data-long={Boolean(range&&range.length>=7)}>
-        <WeatherIcon code={code}/><strong className="tabular">{range??'暂无温区'}</strong>
+        <WeatherIcon code={code} night={cardNight}/><strong className="tabular">{range??'暂无温区'}</strong>
         {condition&&<small title={condition}>{shortWeatherCondition(condition)}</small>}
       </div>
       <div className="wd-day-tail">

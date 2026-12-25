@@ -443,12 +443,21 @@ describe("real token-only HTTP and MCP owner-scoped weather",()=>{
    const json = JSON.stringify(data);
    expect(json).not.toContain("1970-01-01");
    expect(json).not.toContain("旧v7");
-   expect(data.weather).toMatchObject({ city: "上海", tempC: 8, observedAt: "2026-12-24T08:55:00.000Z" });
+   expect(data.weather).toMatchObject({ city: "上海", tempC: 8, observedAt: "2026-12-24T08:55:00.000Z", isNight: true });
+   expect(data.forecast).toMatchObject({ timezone: "Asia/Shanghai", sunrise: "06:48", sunset: "16:59", currentIsNight: true });
    expect(data.weather).not.toHaveProperty("updatedAt");
    expect(data.forecast).not.toHaveProperty("updatedAt");
    expect(data.forecast).not.toHaveProperty("currentUpdatedAt");
    expect(data.weatherDetail).not.toHaveProperty("hourlyUpdatedAt");
    expect(data.weatherDetail).toMatchObject({ daily: { sunrise: "06:48", sunset: "16:59", uvIndex: 4 } });
+   const hrMap = new Map((data.weatherDetail as any).hours.map((h: any) => [h.localTime, h.isNight]));
+   expect(hrMap.get("17:00")).toBe(true);
+   expect(hrMap.get("22:00")).toBe(true);
+   const tomorrowData = await v1Weather.today(owner.owner.id, "2026-12-25", true);
+   const tMap = new Map((tomorrowData.weatherDetail as any).hours.map((h: any) => [h.localTime, h.isNight]));
+   expect(tMap.get("06:00")).toBe(true);
+   expect(tMap.get("12:00")).toBe(false);
+   expect(tMap.get("17:00")).toBe(true);
    expect((data.weatherStatus as any).timestampSource).toBe("fetched");
    // Second call hits fresh v1 cache rows with zero extra upstream calls.
    await v1Weather.today(owner.owner.id, testDate, true);

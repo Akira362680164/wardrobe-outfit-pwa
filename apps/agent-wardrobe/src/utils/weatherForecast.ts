@@ -14,16 +14,22 @@ export function weatherCards(today:TodayView):WeatherForecast[] {
     const exact=today.forecastDays?.find(f=>f.date===date)??(today.forecast?.date===date?today.forecast:null);
     const actual=i===0&&(!exact||exact.city===today.weather?.city)?today.weather:null;
     if(exact)return {...exact,
+      timezone:exact.timezone,
+      sunrise:exact.sunrise,
+      sunset:exact.sunset,
       // Never present current temperature/condition in a future card.
       currentTempC:i===0?exact.currentTempC??actual?.tempC:undefined,
       currentFeelsLikeC:i===0?exact.currentFeelsLikeC??actual?.feelsLikeC:undefined,
       currentCondition:i===0?exact.currentCondition??actual?.condition:undefined,
       currentUpdatedAt:i===0?exact.currentUpdatedAt??actual?.updatedAt:undefined,
-      currentFetchedAt:i===0?exact.currentFetchedAt:undefined,currentObservedAt:i===0?exact.currentObservedAt:undefined,currentStale:i===0?exact.currentStale??actual?.stale:undefined
+      currentFetchedAt:i===0?exact.currentFetchedAt:undefined,
+      currentObservedAt:i===0?exact.currentObservedAt:undefined,
+      currentIsNight:i===0?exact.currentIsNight??actual?.isNight:undefined,
+      currentStale:i===0?exact.currentStale??actual?.stale:undefined
     };
     // Legacy snapshot only exposes today’s observation and temperature range.
     // Do not copy city, forecast or history into tomorrow/day-after.
-    return {date,city:actual?.city??null,locationId:null,locationSource:actual?.locationSource??null,availabilityReason:actual?'available':'insufficient_evidence',minC:actual?.minC,maxC:actual?.maxC,currentTempC:actual?.tempC,currentFeelsLikeC:actual?.feelsLikeC,currentCondition:actual?.condition,currentUpdatedAt:actual?.updatedAt,currentStale:actual?.stale,stale:actual?.stale,attribution:actual?.attribution??null};
+    return {date,city:actual?.city??null,locationId:null,locationSource:actual?.locationSource??null,availabilityReason:actual?'available':'insufficient_evidence',minC:actual?.minC,maxC:actual?.maxC,currentTempC:actual?.tempC,currentFeelsLikeC:actual?.feelsLikeC,currentCondition:actual?.condition,currentUpdatedAt:actual?.updatedAt,currentIsNight:i===0?actual?.isNight:undefined,currentStale:actual?.stale,stale:actual?.stale,attribution:actual?.attribution??null};
   });
 }
 export function matchingCurrentWeather(dto:TodayView|undefined,date:string,city:string|null,authorityToday:string) {
