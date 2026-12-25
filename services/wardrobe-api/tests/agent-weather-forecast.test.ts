@@ -48,7 +48,7 @@ describe("getToday additive date-specific QWeather forecasts",()=>{
     expect(result.weather).toMatchObject({city:"上海",tempC:10,locationSource:"temporary_override"});
     expect(result.forecastDays).toMatchObject([
       {date:today,city:"上海",locationSource:"temporary_override",availabilityReason:"available",minC:8,maxC:12,dayCondition:"多云",nightCondition:"晴",currentTempC:10,currentCondition:"阴",currentWeatherCode:"104",updatedAt:"2026-12-24T16:11:00.000Z"},
-      {date:tomorrow,city:"杭州",locationSource:"travel",availabilityReason:"available",minC:19,maxC:23,precipitationMm:3.4,updatedAt:"2026-12-24T16:21:00.000Z",fetchedAt:"2026-12-24T16:22:00.000Z",attribution:{label:"天气服务由 QWeather 提供",url:"https://www.qweather.com",sources:["QWeather","Fixture hangzhou"],license:["QWeather Developers License"]}},
+      {date:tomorrow,city:"杭州",locationSource:"travel",availabilityReason:"available",minC:19,maxC:23,precipitationMm:3.4,updatedAt:"2026-12-24T16:21:00.000Z",fetchedAt:"2026-12-24T16:22:00.000Z",attribution:{label:"天气服务由 QWeather 提供",url:"https://www.qweather.com",sources:["Fixture hangzhou","QWeather"],license:["QWeather Developers License"]}},
       {date:after,city:"宁波",locationSource:"home_city",availabilityReason:"available",minC:30,maxC:34,stale:true},
     ]);
     const forecastDays=result.forecastDays!;
