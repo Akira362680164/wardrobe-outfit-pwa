@@ -11,6 +11,7 @@ import { AssetApiError, type AssetService } from "../assets/service.js";
 import { WorkspaceCommandService } from "../workspace/command-service.js";
 import type { WorkspaceQueryService } from "../workspace/query-service.js";
 import { sendWorkspaceError, WorkspaceApiError } from "../workspace/errors.js";
+import { DEFAULT_RELEASE_INFO, getRuntimeGitCommit, getRuntimeReleaseVersion } from "../release-info.js";
 import { PersonalAgentGrantService, type AgentScope } from "./grants.js";
 
 import { registerUiRoutes } from "./ui-routes.js";
@@ -292,7 +293,19 @@ type Context = { userId: string; grantId: string; grants: PersonalAgentGrantServ
 async function runAction(action: string, args: Record<string, unknown>, scopes: string[], context: Context): Promise<unknown> {
   if (action === "getConnectionStatus") {
     requireScope(scopes, "wardrobe:read");
-    return { mode: "online", connected: true, scopes, syncVersion: await context.query.serverRevision(context.userId), lastSyncedAt: new Date().toISOString() };
+    return {
+      mode: "online",
+      connected: true,
+      scopes,
+      syncVersion: await context.query.serverRevision(context.userId),
+      lastSyncedAt: new Date().toISOString(),
+      releaseVersion: getRuntimeReleaseVersion(),
+      gitCommit: getRuntimeGitCommit(),
+      toolCount: personalAgentMcpTools(scopes).length,
+      fullToolCount: personalAgentMcpTools(["wardrobe:read", "wardrobe:write", "images:read"]).length,
+      minClientVersion: DEFAULT_RELEASE_INFO.minClientVersion,
+      skillVersion: DEFAULT_RELEASE_INFO.skillVersion,
+    };
   }
   if (action === "getSyncVersion") {
     requireScope(scopes, "wardrobe:read");

@@ -12,6 +12,10 @@ function detectMode(): DataMode {
 }
 
 export const APP_DATA_MODE: DataMode = detectMode();
+export const APP_RELEASE_VERSION: string =
+  typeof __APP_RELEASE_VERSION__ !== 'undefined' ? __APP_RELEASE_VERSION__ : 'v2.2.0';
+export const APP_GIT_COMMIT: string =
+  typeof __APP_GIT_COMMIT__ !== 'undefined' ? __APP_GIT_COMMIT__ : 'dev';
 
 function createActiveSource(): DataSource {
   if (APP_DATA_MODE === 'muse') {

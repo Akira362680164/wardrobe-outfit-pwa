@@ -1,5 +1,6 @@
 // The build inserts the exact discovery catalog exported from services/wardrobe-api.
 const TOOLS = /*__TOOL_CATALOG__*/ [];
+const RELEASE_META = /*__RELEASE_META__*/ {};
 // Sites may normalize native plugin names to lowercase; only map uniquely
 // registered aliases back to their exact upstream spelling.
 const TOOL_NAMES = new Set(TOOLS.map((t) => t.name));
@@ -360,6 +361,10 @@ export default {
       if (!csrf(req, env)) return fail(403, 'not_connected', '请求来源无效。');
       const id = identity(req, env);
       return id ? json({ data: { siteUserId: id } }) : denied();
+    }
+    if (path === '/api/worker-version') {
+      if (req.method !== 'GET') return fail(405, 'validation', '此接口仅支持 GET。', { allow: 'GET' });
+      return json(RELEASE_META, 200);
     }
     if (path === '/mcp') return mcp(req, env);
     if (path === '/api/actions') return actions(req, env);

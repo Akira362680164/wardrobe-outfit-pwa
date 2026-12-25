@@ -366,6 +366,12 @@ export interface ConnectionStatus {
   scopes: string[];
   syncVersion: number;
   lastSyncedAt: string;
+  releaseVersion?: string;
+  gitCommit?: string | null;
+  toolCount?: number;
+  fullToolCount?: number;
+  minClientVersion?: string;
+  skillVersion?: string;
 }
 
 export interface SyncVersionResponse {

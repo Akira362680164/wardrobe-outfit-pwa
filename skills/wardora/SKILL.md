@@ -1,5 +1,6 @@
 ---
 name: wardora
+version: v2.2.0
 description: 管理 Wardora 私人衣橱：衣物识别查重、三路找图与透明主图质检、忠实 AI 还原、分类颜色属性与待核对决策卡、套装与每日穿搭、种草评估转入、旅行打包清单以及按日期天气与城市覆盖。按实际工具与用户授权执行，不编造数据。
 ---
 
@@ -15,6 +16,7 @@ description: 管理 Wardora 私人衣橱：衣物识别查重、三路找图与�
 | “核对这件”“待核对”“改分类/颜色/季节/风格/温区”“盘点衣橱数量” | [playbooks/catalog-review.md](playbooks/catalog-review.md) |
 | “今天/明天穿什么”“搭一套/收藏”“复制穿搭生图指令”“种草/值不值得买”“打包清单” | [playbooks/outfits-wishlist-packing.md](playbooks/outfits-wishlist-packing.md) |
 | “查天气/逐小时/空气质量/紫外线”“明天去杭州/后天回上海”“改常住城市” | [playbooks/weather-location.md](playbooks/weather-location.md) |
+| “升级/对齐版本”“检查最新版本”“更新衣橱/Skill/空间” | [playbooks/self-upgrade.md](playbooks/self-upgrade.md) |
 | 用途不清（仅发图或链接） | 先整理可见线索并查重，只问一句：“这件已经买了，还是先放种草？” |
 
 精确工具签名与枚举速查（均由源码自动生成，以现场 `tools/list` 为准）：

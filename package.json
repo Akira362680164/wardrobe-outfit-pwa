@@ -41,6 +41,8 @@
     "schemas:check": "tsx scripts/export-mcp-schemas.ts --check",
     "skills:refs:generate": "tsx scripts/generate-wardora-skill-refs.ts",
     "skills:refs:check": "tsx scripts/generate-wardora-skill-refs.ts --check",
+    "release:check": "tsx scripts/build-release-assets.ts --check",
+    "release:build": "tsx scripts/build-release-assets.ts",
     "image-crop:miniprogram:generate": "node scripts/generate-miniprogram-image-crop.mjs",
     "image-crop:miniprogram:check": "node scripts/generate-miniprogram-image-crop.mjs --check",
     "test:logic:domain-catalog": "tsx scripts/test-domain-catalog.ts",

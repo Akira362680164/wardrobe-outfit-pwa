@@ -64,4 +64,5 @@ MINIMAX.md
 # Private Dot Site binding and generated worker bundle
 apps/dot-worker/.openai/hosting.json
 apps/dot-worker/dist/
+release-dist/
 MINIMAX_BRANCH_HANDOFF.md

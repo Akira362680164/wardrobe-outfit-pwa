@@ -58,6 +58,11 @@ test('catalog discovery matches exported schemas and fails closed without secret
   assert.equal((await worker.fetch(make('/api/actions', { body: action('getSyncVersion') }), { ...env, WARDROBE_API_ORIGIN: 'http://insecure.example.test' })).status, 401);
   assert.equal((await worker.fetch(make('/api/actions', { body: action('getSyncVersion'), identity: 'other-owner' }), env)).status, 401);
   assert.equal((await worker.fetch(make('/api/actions', { body: action('getSyncVersion'), origin: 'https://evil.example.test' }), env)).status, 403);
+  const verRes = await worker.fetch(make('/api/worker-version', { method: 'GET', identity: null, origin: null }), env);
+  assert.equal(verRes.status, 200);
+  const ver = await verRes.json();
+  assert.equal(ver.releaseVersion, 'v2.2.0');
+  assert.equal(ver.toolCount, 42);
 });
 
 test('forwards new Stage 4 actions, 409/429 error codes, numeric Retry-After, and blocks credential echoes', async () => {

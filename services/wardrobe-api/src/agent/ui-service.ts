@@ -11,6 +11,7 @@ import { UiIdReuseError } from "./ui-transaction.js";
 import { type AgentWeatherServiceLike, WEATHER_READ_ARGS, WEATHER_WRITE_ARGS, unavailableAgentForecasts } from "./ui-weather.js";
 import { LocationMutationConflictError } from "../weather/location-service.js";
 import { QWeatherProviderError } from "../weather/qweather-provider.js";
+import { DEFAULT_RELEASE_INFO, getRuntimeGitCommit, getRuntimeReleaseVersion } from "../release-info.js";
 
 import { prepareUiImage, stageUiImage, type StagedUiImage, UI_UPLOAD_ACTIONS, NORMAL_UI_REQUEST_LIMIT, IMAGE_WRITE_REQUEST_LIMIT } from "./ui-image-write.js";
 
@@ -59,6 +60,26 @@ export async function executeUiAction(grants:PersonalAgentGrantService, grant:Pe
         try{current=await weather.today(userId,row.date,args.includeWeatherDetail===true);}
         catch{current={weather:null,weatherStatus:{availabilityReason:"provider_unavailable"},...unavailableAgentForecasts(row.date,undefined,args.includeWeatherDetail===true)};}
         return {status:200,body:{data:{...row,...current}}};
+      }
+      if(action==="getConnectionStatus" && data && typeof data==="object") {
+        const row = data as Record<string, unknown>;
+        const scopes = Array.isArray(row.scopes) ? (row.scopes as string[]) : grant.scopes;
+        const { uiMcpTools } = await import("./ui-mcp.js");
+        const legacyCount = scopes.includes("wardrobe:read") && scopes.includes("wardrobe:write") ? 3 : scopes.includes("wardrobe:read") ? 2 : 0;
+        return {
+          status: 200,
+          body: {
+            data: {
+              ...row,
+              releaseVersion: getRuntimeReleaseVersion(),
+              gitCommit: getRuntimeGitCommit(),
+              toolCount: uiMcpTools(scopes).length + legacyCount,
+              fullToolCount: uiMcpTools(["wardrobe:read", "wardrobe:write", "images:read"]).length + 3,
+              minClientVersion: DEFAULT_RELEASE_INFO.minClientVersion,
+              skillVersion: DEFAULT_RELEASE_INFO.skillVersion,
+            },
+          },
+        };
       }
       return {status:200,body:{data}};
     }

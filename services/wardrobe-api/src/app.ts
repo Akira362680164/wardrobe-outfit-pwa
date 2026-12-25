@@ -36,7 +36,8 @@ import { UnavailableStorageProvider, type StorageProvider } from "./storage/prov
 import { isStorageReady } from "./storage/readiness.js";
 import { registerTestFaultInjection } from "./test/fault-injection.js";
 import { registerWorkspaceRoutes } from "./workspace/routes.js";
-import { registerPersonalAgentRoutes } from "./agent/routes.js";
+import { registerPersonalAgentRoutes, personalAgentMcpTools } from "./agent/routes.js";
+import { DEFAULT_RELEASE_INFO, getRuntimeGitCommit, getRuntimeReleaseVersion } from "./release-info.js";
 import { PersonalAgentGrantService } from "./agent/grants.js";
 import { WorkspaceQueryService } from "./workspace/query-service.js";
 import { WorkspaceCommandService } from "./workspace/command-service.js";
@@ -187,7 +188,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     VersionResponseSchema.parse({
       name: "wardrobe-api",
       version: getApiVersion(),
-      gitCommit: process.env.GIT_COMMIT ?? null,
+      releaseVersion: getRuntimeReleaseVersion(),
+      gitCommit: getRuntimeGitCommit(),
+      toolCount: personalAgentMcpTools(["wardrobe:read", "wardrobe:write", "images:read"]).length,
+      minClientVersion: DEFAULT_RELEASE_INFO.minClientVersion,
+      skillVersion: DEFAULT_RELEASE_INFO.skillVersion,
       serverTime: new Date().toISOString(),
     }),
   );

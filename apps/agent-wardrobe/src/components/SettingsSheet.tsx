@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { APP_DATA_MODE, dataSource, invalidateAllWardrobeQueries } from '../data';
+import { APP_DATA_MODE, APP_GIT_COMMIT, APP_RELEASE_VERSION, dataSource, invalidateAllWardrobeQueries } from '../data';
 import { copyText, makeMutationId } from '../utils/helpers';
 import { COMMON_PROMPTS } from '../utils/prompts';
 import { CheckCircle2, Copy, WifiOff } from './Icons';
@@ -121,7 +121,24 @@ export function SettingsSheet({
                 {lastSyncedAt || (status?.lastSyncedAt ? status.lastSyncedAt.slice(11, 19) : '—')}
               </span>
             </div>
+            <div className="detail-kv">
+              <span className="detail-kv-k">前端版本</span>
+              <span className="detail-kv-v tabular" title={`${APP_RELEASE_VERSION} (${APP_GIT_COMMIT})`}>
+                {APP_RELEASE_VERSION}
+              </span>
+            </div>
+            <div className="detail-kv">
+              <span className="detail-kv-k">云端版本</span>
+              <span className="detail-kv-v tabular" title={status?.gitCommit ? `${status.releaseVersion ?? '—'} (${status.gitCommit.slice(0, 7)})` : undefined}>
+                {status?.releaseVersion ?? '—'}
+              </span>
+            </div>
           </div>
+          {status?.connected && status.releaseVersion && status.releaseVersion !== APP_RELEASE_VERSION ? (
+            <div className="row" style={{ paddingTop: 4 }}>
+              <span className="badge badge-warn">可对齐至 {status.releaseVersion}</span>
+            </div>
+          ) : null}
           {status?.scopes && status.scopes.length > 0 ? (
             <div className="row" style={{ flexWrap: 'wrap', paddingTop: 4 }}>
               <span className="section-meta">已授权：</span>

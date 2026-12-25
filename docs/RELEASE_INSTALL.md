@@ -1,0 +1,45 @@
+# Wardora 统一发布与多端对齐指南（GitHub Single Source of Truth）
+
+`Akira362680164/wardrobe-outfit-pwa` 的 **GitHub Release** 是 Wardora 全栈（后端、Muse Space、Dot Site、Skill 与 MCP Schemas）的唯一官方发布平台。
+
+## 1. 标准 Release 资产（每次发版自动生成并附 SHA256 校验）
+
+| 资产 | 用途 |
+| --- | --- |
+| `release-manifest.json` | 唯一版本清单：`releaseVersion`、`gitCommit`、`toolCount`、`minBackendVersion`、`minClientVersion`、`skillVersion`、资产 SHA256 |
+| `SHA256SUMS.txt` | 全量资产 SHA256 校验和 |
+| `wardora-backend-runtime-vX.Y.Z.tar.gz` | 云端 `wardrobe-cloud` 运行时构建包 |
+| `wardora-muse-bundle-vX.Y.Z.zip` | Muse Space 原位升级包（`frontend-dist/` + `skills/wardora/` + `schemas/` + `host-reference/`） |
+| `wardora-dot-bundle-vX.Y.Z.zip` | Dot Site 原位热更新包（脱敏 Worker + `dist/client/` + `dist/server/` + `hosting.example.json`） |
+| `wardora-skill-vX.Y.Z.zip` | 纯对话 Agent / 独立账号专用 Skill 包（`skills/wardora/`） |
+| `wardora-schemas-vX.Y.Z.json` | 完整 MCP 工具 Schema JSON |
+
+所有公共包均经过 CI 脱敏门禁，不包含任何私钥、JWT、Token、真实 `project_id`、私有域名、`.env`、真实 `hosting.json` 或 APK。
+
+## 2. 发版流程（开发者侧）
+
+1. 同步更新唯一版本真源：
+   - `release-version.json`
+   - `services/wardrobe-api/src/release-info.ts`
+   - `skills/wardora/SKILL.md` frontmatter `version`
+2. 校验与提交：运行 `npm run release:check && npm run schemas:check && npm run skills:refs:check`，提交并推送至 `main`。
+3. 打不可变 SemVer Tag 并推送：
+   ```bash
+   git tag -a vX.Y.Z -m "Wardora vX.Y.Z"
+   git push origin vX.Y.Z
+   ```
+4. GitHub Actions（`.github/workflows/release.yml`）自动完成全量测试、脱敏打包、SHA256 校验并发布 GitHub Release。已发布 Tag 永不覆盖，热修一律递增补丁号。
+
+## 3. 升级顺序（后端优先）
+
+1. **云端后端一键升级**：
+   ```bash
+   sudo python3 /opt/wardrobe-cloud/deploy-from-release.py vX.Y.Z
+   ```
+   脚本会自动：校验 `SHA256SUMS.txt` 与 `release-manifest.json` → `pg_dump` 备份与隔离恢复实测 → 构建镜像并执行 3 次受控真实和风 Weather v1 探测 → 无停机滚动替换 `wardrobe-api` 与 `recommendation-worker` → 验证公网与双真实 owner 只读及 11 项完整性（任一步失败自动回滚）。
+2. **Muse（本人及女朋友账号）/ Dot 一句话对齐**：
+   - 发给你的 Muse：`去 Akira362680164/wardrobe-outfit-pwa 最新 Release（vX.Y.Z），按 release-manifest.json 校验 SHA256 并原位升级 Space、skills/wardora/ 与工具目录，保全 outbox 和个人 Token，汇报版本、工具数与只读验收结果。`
+   - 发给女朋友的 Muse：`去 Akira362680164/wardrobe-outfit-pwa 最新 Release（vX.Y.Z），下载 wardora-skill-vX.Y.Z.zip 校验 SHA256，原位更新 skills/wardora/ 并刷新你自己的连接器工具目录（沿用你自己的独立 Token），汇报版本、工具数与只读验收结果。`
+   - 发给 Dot：`去 Akira362680164/wardrobe-outfit-pwa 最新 Release（vX.Y.Z），下载 wardora-dot-bundle-vX.Y.Z.zip 校验 SHA256，保留原私有 Site ID、真实 .openai/hosting.json 和 Secrets 原位热更新，跑通 tests/worker.test.mjs，验收桌面及 390×844 深浅色并汇报版本与工具数。`
+
+> 若某个宿主环境无法直连 GitHub，直接从同一 Release 页面下载对应的 zip 上传，按同样校验与验收流程执行。

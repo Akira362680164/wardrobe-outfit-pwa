@@ -23,7 +23,8 @@ AI agent 修改本项目代码前，必须先读取并遵守根目录 `AGENTS.md
 面向现行 Wardora Agent（Muse / Dot）的通用业务规范（已脱敏，单一主路由 + 按需 Playbook + 源码自动生成速查）：
 
 - [主路由 Skill](skills/wardora/SKILL.md)：意图路由与全局硬纪律（权限门控、幂等、修订号、权威回读、隐私与停用字段）。
-- 按需 Playbooks：[入库与找图质检](skills/wardora/playbooks/intake-imagery.md) · [词表与待核对闭环](skills/wardora/playbooks/catalog-review.md) · [穿搭/种草/打包/生图](skills/wardora/playbooks/outfits-wishlist-packing.md) · [日期天气与城市覆盖](skills/wardora/playbooks/weather-location.md)。
+- 按需 Playbooks：[入库与找图质检](skills/wardora/playbooks/intake-imagery.md) · [词表与待核对闭环](skills/wardora/playbooks/catalog-review.md) · [穿搭/种草/打包/生图](skills/wardora/playbooks/outfits-wishlist-packing.md) · [日期天气与城市覆盖](skills/wardora/playbooks/weather-location.md) · [GitHub Release 自升级](skills/wardora/playbooks/self-upgrade.md)。
+- 统一发布平台：[RELEASE_INSTALL.md](docs/RELEASE_INSTALL.md)（标准 7 资产清单、云端一键拉取部署与 Muse/Dot 一句话对齐）。
 - 自动生成速查：[工具清单与权限](skills/wardora/references/tool-cheatsheet.md) · [域词表枚举](skills/wardora/references/catalog-enums.md)（由 `npx tsx scripts/generate-wardora-skill-refs.ts` 导出，`--check` 校验漂移）。
 
 这些文档不包含个人衣物、授权凭据或私有平台运行配置；工具能力和账号访问范围以实际授权为准。

@@ -23,7 +23,11 @@ export const ReadyResponseSchema = z.object({
 export const VersionResponseSchema = z.object({
   name: z.literal("wardrobe-api"),
   version: z.string().min(1),
+  releaseVersion: z.string().min(1).nullable().optional(),
   gitCommit: z.string().min(1).nullable(),
+  toolCount: z.number().int().positive().optional(),
+  minClientVersion: z.string().min(1).optional(),
+  skillVersion: z.string().min(1).optional(),
   serverTime: z.string().datetime(),
 });
 

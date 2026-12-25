@@ -1,0 +1,89 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm --prefix apps/agent-wardrobe ci
+
+      - name: Verify release version consistency & zero /v7/weather runtime refs
+        env:
+          TAG_NAME: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+        run: |
+          if [ -n "$TAG_NAME" ]; then
+            npx tsx scripts/build-release-assets.ts --check --tag "$TAG_NAME"
+          else
+            npm run release:check
+          fi
+
+      - name: Verify catalogs, MCP schemas, skill refs, and colors
+        run: |
+          npm run catalog:agent-wardrobe:check
+          npm run schemas:check
+          npm run skills:refs:check
+          npx tsx scripts/test-color-catalog.ts
+
+      - name: Backend typecheck and unit tests
+        working-directory: services/wardrobe-api
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Agent frontend and host reference tests
+        working-directory: apps/agent-wardrobe
+        run: |
+          npm test
+          node --test host/wardrobe-host.test.mjs
+
+      - name: Build and sanitize release assets
+        run: |
+          npm run release:build
+          (cd release-dist && sha256sum -c SHA256SUMS.txt)
+
+      - name: Dot worker tests
+        working-directory: apps/dot-worker
+        run: npm test
+
+      - name: Upload release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wardora-release-dist
+          path: release-dist/
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            release-dist/release-manifest.json \
+            release-dist/SHA256SUMS.txt \
+            release-dist/wardora-backend-runtime-"$TAG".tar.gz \
+            release-dist/wardora-muse-bundle-"$TAG".zip \
+            release-dist/wardora-dot-bundle-"$TAG".zip \
+            release-dist/wardora-skill-"$TAG".zip \
+            release-dist/wardora-schemas-"$TAG".json \
+            --title "Wardora $TAG" \
+            --notes-file release-dist/RELEASE_NOTES.md

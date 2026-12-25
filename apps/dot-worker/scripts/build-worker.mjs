@@ -1,4 +1,5 @@
 import { access, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { execSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 
 async function readManifest() {
@@ -25,14 +26,33 @@ const tools = JSON.parse(await readFile('../../docs/MUSE_WARDROBE_NATIVE_FULL_TO
 assert.ok(Array.isArray(tools) && tools.length > 0, 'exported MCP tool catalog must be non-empty');
 assert.equal(new Set(tools.map((t) => t.name)).size, tools.length, 'exported MCP tool names must be unique');
 
+const releaseMeta = JSON.parse(await readFile('../../release-version.json', 'utf8'));
+let gitShortSha = 'dev';
+try {
+  gitShortSha = execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim() || 'dev';
+} catch {
+  gitShortSha = 'dev';
+}
+const releaseStamp = {
+  releaseVersion: process.env.WARDORA_RELEASE_VERSION || releaseMeta.releaseVersion,
+  gitCommit: process.env.WARDORA_GIT_COMMIT || gitShortSha,
+  toolCount: tools.length,
+};
+
 const code = await readFile('worker/index.js', 'utf8');
 assert.ok(code.includes('/*__TOOL_CATALOG__*/ []'), 'worker template placeholder missing');
+assert.ok(code.includes('/*__RELEASE_META__*/ {}'), 'worker release meta placeholder missing');
 
 await rm('dist', { recursive: true, force: true });
 await mkdir('dist/server', { recursive: true });
 await mkdir('dist/.openai', { recursive: true });
 await cp('../agent-wardrobe/dist/dot', 'dist/client', { recursive: true });
-await writeFile('dist/server/index.js', code.replace('/*__TOOL_CATALOG__*/ []', JSON.stringify(tools)));
+await writeFile(
+  'dist/server/index.js',
+  code
+    .replace('/*__TOOL_CATALOG__*/ []', JSON.stringify(tools))
+    .replace('/*__RELEASE_META__*/ {}', JSON.stringify(releaseStamp)),
+);
 await writeFile('dist/.openai/hosting.json', JSON.stringify(manifest, null, 2) + '\n');
 await writeFile(
   'dist/server/wrangler.json',
