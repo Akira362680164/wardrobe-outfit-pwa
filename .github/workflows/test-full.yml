@@ -36,7 +36,9 @@ jobs:
         working-directory: services/wardrobe-api
         env:
           DATABASE_URL: postgresql://postgres:password@localhost:5432/wardrobe_test
-        run: npx tsx -e "import { runMigrations } from './src/db/migrate.js'; runMigrations().then(() => process.exit(0)).catch((err) => { console.error(err); process.exit(1); });"
+        run: |
+          npm run build
+          node --input-type=module -e "import { runMigrations } from './dist/db/migrate.js'; await runMigrations(); process.exit(0);"
       - run: npm run test:local:full:baseline
         env:
           TEST_DATABASE_URL: postgresql://postgres:password@localhost:5432/wardrobe_test
