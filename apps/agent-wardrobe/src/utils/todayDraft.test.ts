@@ -318,4 +318,18 @@ describe('replacement candidates and reason', () => {
     expect(resolvePlanReason(plan, null)).toBe('');
     expect(resolvePlanReason(null, push)).toBe('');
   });
+
+  it('drops stale baseNotes when items change in buildDraftAdoptArgs and keeps them when restored', () => {
+    const plan = makePlan({ notes: '外层硬壳防风，内层抓绒保暖' });
+    const draft = createTodayDraft('2026-12-24', plan);
+    expect(buildDraftAdoptArgs(draft, 'mut-same').notes).toBe('外层硬壳防风，内层抓绒保暖');
+
+    const swapped = replaceDraftItem(draft, 0, 'g-04');
+    const swappedArgs = buildDraftAdoptArgs(swapped, 'mut-swapped');
+    expect('notes' in swappedArgs).toBe(false);
+    expect(draftPayloadSignature(swapped)).not.toBe(draftPayloadSignature(draft));
+
+    const restored = restoreDraft(swapped);
+    expect(buildDraftAdoptArgs(restored, 'mut-restored').notes).toBe('外层硬壳防风，内层抓绒保暖');
+  });
 });

@@ -487,4 +487,225 @@ describe("Wardora v2.4.0 contracts, profiles, observations, layout snapshots & f
     expect(b1.layoutMembers).toEqual(lmBackup1);
     expect(b1.notes).toBe("轻便防风组合");
   });
+
+  it("v2.4.2 regressions: last observation delete, backup markWorn->cancelWorn, empty actualLayoutMembers freeze, forward compat, risk-first highlights, wearProfile merge, objective invariants & destructiveHint", async () => {
+    // 1. Delete observation 2 -> 1 -> 0 really removes the last observation in DB and readback
+    const gObs = await createGarmentViaLegacy("删空观察测试衣", "t_shirt");
+    const gObsInit = await ok("getGarment", { id: gObs.id });
+    const o1 = await ok("recordGarmentObservation", {
+      garmentId: gObs.id,
+      expectedRevision: gObsInit.revision,
+      clientMutationId: mid(),
+      observation: { source: "owner", topic: "comfort", sentiment: "negative", note: "领口略紧" },
+    });
+    const o2 = await ok("recordGarmentObservation", {
+      garmentId: gObs.id,
+      expectedRevision: o1.item.revision,
+      clientMutationId: mid(),
+      observation: { source: "owner", topic: "styling", sentiment: "positive", note: "百搭" },
+    });
+    const del1 = await ok("updateGarmentObservation", {
+      garmentId: gObs.id,
+      observationId: o2.observation.id,
+      expectedRevision: o2.item.revision,
+      clientMutationId: mid(),
+      remove: true,
+    });
+    expect(del1.removed).toBe(true);
+    expect(del1.item.observations).toHaveLength(1);
+    const del0 = await ok("updateGarmentObservation", {
+      garmentId: gObs.id,
+      observationId: o1.observation.id,
+      expectedRevision: del1.item.revision,
+      clientMutationId: mid(),
+      remove: true,
+    });
+    expect(del0.removed).toBe(true);
+    expect(del0.item.observations).toBeUndefined();
+    expect(del0.item.observationCount).toBeUndefined();
+    const gObsAfter = await ok("getGarment", { id: gObs.id });
+    expect(gObsAfter.observations).toBeUndefined();
+    const gObsDb = await query.detail({ resource: "garments", id: gObs.id, userId: userA });
+    expect(gObsDb.data.payload.observations).toBeUndefined();
+
+    // 2. Direct markWorn on saved-outfit backup plan -> cancelWorn succeeds without PG 23505
+    const top1 = await createGarmentViaLegacy("主上装", "overcoat");
+    const top2 = await createGarmentViaLegacy("备上装", "jacket");
+    const bot = await createGarmentViaLegacy("共穿下装", "jeans", bearerA, { category: "pants" });
+    const oPrimary = (await ok("createOutfit", { name: "主套装", source: "ai_generated", itemIds: [top1.id, bot.id], clientMutationId: mid() })).item;
+    const oBackup = (await ok("createOutfit", { name: "备套装", source: "ai_generated", itemIds: [top2.id, bot.id], clientMutationId: mid() })).item;
+    const swapDate = "2099-09-01";
+    const planP = (await ok("adoptRecommendation", { date: swapDate, title: "主计划", itemIds: [top1.id, bot.id], outfitId: oPrimary.id, clientMutationId: mid() })).plan;
+    const planB = (await ok("adoptRecommendation", { date: swapDate, title: "备计划", itemIds: [top2.id, bot.id], outfitId: oBackup.id, clientMutationId: mid() })).plan;
+    // Restore planP back as primary so planB is a planned backup
+    const todayBeforeSwap = await ok("getToday", { date: swapDate });
+    const currentB = todayBeforeSwap.backups.find((b: any) => b.id === planP.id) ?? todayBeforeSwap.primary;
+    if (todayBeforeSwap.primary.id !== planP.id) {
+      await ok("swapBackup", { date: swapDate, backupPlanId: currentB.id, expectedRevision: currentB.revision, clientMutationId: mid() });
+    }
+    const preWorn = await ok("getToday", { date: swapDate });
+    const backupToWear = preWorn.backups.find((b: any) => b.id === planB.id);
+    expect(backupToWear).toBeTruthy();
+    const wornBackup = await ok("markWorn", { date: swapDate, planId: backupToWear.id, expectedRevision: backupToWear.revision, clientMutationId: mid() });
+    expect(wornBackup.plan.status).toBe("worn");
+    const cancelledBackup = await ok("cancelWorn", { date: swapDate, planId: wornBackup.plan.id, expectedRevision: wornBackup.plan.revision, clientMutationId: mid() });
+    expect(cancelledBackup.plan.status).toBe("planned");
+    const afterCancelToday = await ok("getToday", { date: swapDate });
+    expect(afterCancelToday.primary.id).toBe(planP.id);
+    expect(afterCancelToday.backups.some((b: any) => b.id === planB.id)).toBe(true);
+
+    // 3. Worn plan with NO layoutMembers at wear time does NOT leak later outfit layoutMembers edits
+    const freezeDate = "2099-09-02";
+    const oNoLm = (await ok("createOutfit", { name: "无层序套装", source: "ai_generated", itemIds: [top1.id, top2.id], clientMutationId: mid() })).item;
+    expect(oNoLm.layoutMembers).toBeUndefined();
+    const pNoLm = (await ok("adoptRecommendation", { date: freezeDate, title: "无层序计划", itemIds: [top1.id, top2.id], outfitId: oNoLm.id, clientMutationId: mid() })).plan;
+    await ok("markWorn", { date: freezeDate, planId: pNoLm.id, expectedRevision: pNoLm.revision, clientMutationId: mid() });
+    const oNoLmCur = await ok("getOutfit", { id: oNoLm.id });
+    await ok("updateOutfit", {
+      id: oNoLm.id,
+      expectedRevision: oNoLmCur.revision,
+      clientMutationId: mid(),
+      patch: { layoutMembers: [{ garmentId: top1.id, layerRole: "outer", layerOrder: 0 }, { garmentId: top2.id, layerRole: "mid", layerOrder: 1 }] },
+    });
+    const freezeToday = await ok("getToday", { date: freezeDate });
+    expect(freezeToday.worn.layoutMembers).toBeUndefined();
+
+    // 4. Forward-compat: unknown future fields in observations & wardrobe_preferences are preserved/stripped, never wiped
+    const gFwd = await createGarmentViaLegacy("前向兼容衣", "t_shirt");
+    const obsId = randomUUID();
+    await pool.query(
+      `UPDATE garments SET payload = jsonb_set(payload, '{observations}', $1::jsonb) WHERE id = $2`,
+      [JSON.stringify([{ id: obsId, recordedAt: "2026-12-26T00:00:00.000Z", source: "owner", note: "未来字段测试", futureFieldV9: "keep-me", context: { scene: "通勤", futureCtx: 123 } }]), gFwd.id],
+    );
+    const gFwdBefore = await ok("getGarment", { id: gFwd.id });
+    expect(gFwdBefore.observations).toHaveLength(1);
+    expect(gFwdBefore.observations[0].note).toBe("未来字段测试");
+    expect((gFwdBefore.observations[0] as any).futureFieldV9).toBeUndefined();
+    await ok("updateGarment", { id: gFwd.id, expectedRevision: gFwdBefore.revision, clientMutationId: mid(), patch: { name: "前向兼容衣-改名" } });
+    const gFwdDb = await query.detail({ resource: "garments", id: gFwd.id, userId: userA });
+    expect((gFwdDb.data.payload.observations as any[])[0].futureFieldV9).toBe("keep-me");
+    expect((gFwdDb.data.payload.observations as any[])[0].context.futureCtx).toBe(123);
+
+    await pool.query(
+      `UPDATE profiles SET payload = payload || $1::jsonb WHERE user_id = $2 AND profile_type = 'wardrobe_preferences'`,
+      [JSON.stringify({ futurePreferenceV9: true }), userA],
+    );
+    const profFwd = await ok("getWardrobeProfile", {});
+    expect(profFwd.profile.thermalBias).toBe("cold_sensitive");
+    expect(profFwd.profile.restDayDefaultScene).toBe("城市漫步");
+    expect((profFwd.profile as any).futurePreferenceV9).toBeUndefined();
+
+    // 5. Risk-first observationHighlights ranking + unresolvedObservationCount
+    const gRisk = await createGarmentViaLegacy("磨脚测试鞋", "loafers", bearerA, { category: "shoes" });
+    let riskRev = (await ok("getGarment", { id: gRisk.id })).revision;
+    const riskObs = await ok("recordGarmentObservation", {
+      garmentId: gRisk.id,
+      expectedRevision: riskRev,
+      clientMutationId: mid(),
+      observation: { source: "owner", topic: "comfort", sentiment: "negative", note: "长走超过3公里后跟磨脚" },
+    });
+    riskRev = riskObs.item.revision;
+    for (let i = 1; i <= 5; i++) {
+      const next = await ok("recordGarmentObservation", {
+        garmentId: gRisk.id,
+        expectedRevision: riskRev,
+        clientMutationId: mid(),
+        observation: { source: "owner", topic: "styling", sentiment: "positive", note: `正评第${i}条` },
+      });
+      riskRev = next.item.revision;
+    }
+    const riskList = await ok("listGarments", { filter: { query: "磨脚测试鞋" } });
+    const riskItem = riskList.items.find((x: any) => x.id === gRisk.id);
+    expect(riskItem.observationCount).toBe(6);
+    expect(riskItem.unresolvedObservationCount).toBe(6);
+    expect(riskItem.observationHighlights).toHaveLength(5);
+    expect(riskItem.observationHighlights[0].note).toBe("长走超过3公里后跟磨脚");
+
+    // 6. wearProfile sub-section merge
+    const gMerge = await createGarmentViaLegacy("档案合并测试衣", "jacket");
+    const m1 = await ok("updateGarment", {
+      id: gMerge.id,
+      expectedRevision: (await ok("getGarment", { id: gMerge.id })).revision,
+      clientMutationId: mid(),
+      patch: {
+        wearProfile: {
+          layerSuitability: { outer: "preferred" },
+          functionalFeatures: { windproof: "confirmed" },
+        },
+      },
+    });
+    const m2 = await ok("updateGarment", {
+      id: gMerge.id,
+      expectedRevision: m1.item.revision,
+      clientMutationId: mid(),
+      patch: {
+        wearProfile: {
+          styleAffinity: { classic: 2 },
+        },
+      },
+    });
+    expect(m2.item.wearProfile).toMatchObject({
+      layerSuitability: { outer: "preferred" },
+      functionalFeatures: { windproof: "confirmed" },
+      styleAffinity: { classic: 2 },
+    });
+    const m3 = await ok("updateGarment", {
+      id: gMerge.id,
+      expectedRevision: m2.item.revision,
+      clientMutationId: mid(),
+      patch: { wearProfile: { functionalFeatures: null } },
+    });
+    expect(m3.item.wearProfile.functionalFeatures).toBeUndefined();
+    expect(m3.item.wearProfile.layerSuitability).toEqual({ outer: "preferred" });
+    expect(m3.item.wearProfile.styleAffinity).toEqual({ classic: 2 });
+
+    // 7. Objective invariants: reject repair/archived in recommendations, invalid actual_wear context, duplicate layerOrder
+    const gRepair = await createGarmentViaLegacy("维修中外套", "jacket");
+    await ok("updateGarment", {
+      id: gRepair.id,
+      expectedRevision: (await ok("getGarment", { id: gRepair.id })).revision,
+      clientMutationId: mid(),
+      patch: { status: "repair" },
+    });
+    await fail("adoptRecommendation", {
+      date: "2099-09-05",
+      title: "含维修衣物",
+      itemIds: [gRepair.id, bot.id],
+      clientMutationId: mid(),
+    }, [400, 422]);
+    await fail("createOutfit", {
+      name: "重复层序套装",
+      source: "ai_generated",
+      itemIds: [top1.id, top2.id],
+      layoutMembers: [
+        { garmentId: top1.id, layerRole: "outer", layerOrder: 0 },
+        { garmentId: top2.id, layerRole: "mid", layerOrder: 0 },
+      ],
+      clientMutationId: mid(),
+    }, [400, 422]);
+    await fail("recordGarmentObservation", {
+      garmentId: gRepair.id,
+      expectedRevision: (await ok("getGarment", { id: gRepair.id })).revision,
+      clientMutationId: mid(),
+      observation: { source: "actual_wear", context: { outfitId: oPrimary.id }, note: "不在套装里" },
+    }, [400, 422]);
+    await fail("recordGarmentObservation", {
+      garmentId: gRepair.id,
+      expectedRevision: (await ok("getGarment", { id: gRepair.id })).revision,
+      clientMutationId: mid(),
+      observation: { source: "actual_wear", context: { planId: planP.id }, note: "不在计划里" },
+    }, [400, 422]);
+
+    // 8. MCP tools/list reports destructiveHint: true for updateGarmentObservation
+    const listToolsRes = await app.inject({
+      method: "POST",
+      url: "/wardrobe/mcp",
+      headers: { authorization: bearerA },
+      payload: { jsonrpc: "2.0", id: randomUUID(), method: "tools/list", params: {} },
+    });
+    expect(listToolsRes.statusCode).toBe(200);
+    const tools = listToolsRes.json().result.tools as Array<{ name: string; annotations?: { destructiveHint?: boolean } }>;
+    const updObsTool = tools.find((t) => t.name === "updateGarmentObservation");
+    expect(updObsTool?.annotations?.destructiveHint).toBe(true);
+  });
 });

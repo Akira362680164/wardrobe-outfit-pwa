@@ -1388,7 +1388,7 @@
   },
   {
     "name": "listGarments",
-    "description": "List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion, stats, optional wearProfile, observationCount, and up to 5 latest unresolved observationHighlights (filter.query also matches observation notes). Use optional filter.needsReview for the genuine outstanding review queue.",
+    "description": "List authoritative garments by filter and opaque cursor; use nextCursor until null. Data includes syncVersion, stats, optional wearProfile, observationCount, unresolvedObservationCount, and up to 5 risk-prioritized unresolved observationHighlights (filter.query also matches observation notes). Use optional filter.needsReview for the genuine outstanding review queue.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -1703,7 +1703,7 @@
   },
   {
     "name": "updateGarment",
-    "description": "Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, aiStyleAdvice, and wearProfile with sparse layer/scene suitability, functional features, and 10-axis styleAffinity); use a unique stable clientMutationId and retry exactly the same request on transport failure. Omit wearProfile to preserve; null to clear. Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
+    "description": "Patch a garment with its current expectedRevision (including optional public HTTPS productUrl, formality 1–5, warmth 1–5, fitNotes, aiStyleAdvice, and wearProfile with sparse layer/scene suitability, functional features, and 10-axis styleAffinity); use a unique stable clientMutationId and retry exactly the same request on transport failure. wearProfile merges by sub-section (omit to preserve, sub-key/sub-section null to clear, top-level null to clear all). Optional measurements are a complete replacement of verified actual garment dimensions in cm (official chart for exact purchased size or owner measured). Omit to preserve; null to explicitly clear. Never infer cm from an image or a body sizing chart. Explicit review requires a complete reviewIssues decision snapshot with prior reasons preserved, expectedRevision and clientMutationId; ordinary edits never dismiss outstanding issues; optional skipped uncertainty clears only that field. Optional candidateDetails and confidence are actual AI estimates, never fabricated; ownerNote can record an explicitly provided owner correction note while retaining pending status.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -2421,363 +2421,580 @@
                   "type": "object",
                   "properties": {
                     "layerSuitability": {
-                      "type": "object",
-                      "properties": {
-                        "base": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "base": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "mid": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "outer": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "shell": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
                         },
-                        "mid": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "outer": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "shell": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
+                        {
+                          "type": "null"
                         }
-                      },
-                      "additionalProperties": false
+                      ]
                     },
                     "sceneSuitability": {
-                      "type": "object",
-                      "properties": {
-                        "commute": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "commute": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "business": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "formal": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "casual": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "date_dinner": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "hiking_outdoor": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "sport": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "travel": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "preferred",
+                                    "possible",
+                                    "avoid"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
                         },
-                        "business": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "formal": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "casual": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "date_dinner": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "hiking_outdoor": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "sport": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
-                        },
-                        "travel": {
-                          "type": "string",
-                          "enum": [
-                            "preferred",
-                            "possible",
-                            "avoid"
-                          ]
+                        {
+                          "type": "null"
                         }
-                      },
-                      "additionalProperties": false
+                      ]
                     },
                     "functionalFeatures": {
-                      "type": "object",
-                      "properties": {
-                        "windproof": {
-                          "type": "string",
-                          "enum": [
-                            "confirmed",
-                            "partial",
-                            "none"
-                          ]
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "windproof": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "confirmed",
+                                    "partial",
+                                    "none"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "waterproof": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "confirmed",
+                                    "partial",
+                                    "none"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "breathable": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "confirmed",
+                                    "partial",
+                                    "none"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "stretch": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "confirmed",
+                                    "partial",
+                                    "none"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "additionalProperties": false
                         },
-                        "waterproof": {
-                          "type": "string",
-                          "enum": [
-                            "confirmed",
-                            "partial",
-                            "none"
-                          ]
-                        },
-                        "breathable": {
-                          "type": "string",
-                          "enum": [
-                            "confirmed",
-                            "partial",
-                            "none"
-                          ]
-                        },
-                        "stretch": {
-                          "type": "string",
-                          "enum": [
-                            "confirmed",
-                            "partial",
-                            "none"
-                          ]
+                        {
+                          "type": "null"
                         }
-                      },
-                      "additionalProperties": false
+                      ]
                     },
                     "styleAffinity": {
-                      "type": "object",
-                      "properties": {
-                        "minimal": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "minimal": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             },
-                            {
-                              "const": 1,
-                              "type": "number"
+                            "classic": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             },
-                            {
-                              "const": 2,
-                              "type": "number"
+                            "casual": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             },
-                            {
-                              "const": 3,
-                              "type": "number"
+                            "tailored": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "elegant": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "sweet_romantic": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "street": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "vintage": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "sporty": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "outdoor_tech": {
+                              "anyOf": [
+                                {
+                                  "anyOf": [
+                                    {
+                                      "const": 0,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 1,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 2,
+                                      "type": "number"
+                                    },
+                                    {
+                                      "const": 3,
+                                      "type": "number"
+                                    }
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
                             }
-                          ]
+                          },
+                          "additionalProperties": false
                         },
-                        "classic": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "casual": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "tailored": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "elegant": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "sweet_romantic": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "street": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "vintage": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "sporty": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
-                        },
-                        "outdoor_tech": {
-                          "anyOf": [
-                            {
-                              "const": 0,
-                              "type": "number"
-                            },
-                            {
-                              "const": 1,
-                              "type": "number"
-                            },
-                            {
-                              "const": 2,
-                              "type": "number"
-                            },
-                            {
-                              "const": 3,
-                              "type": "number"
-                            }
-                          ]
+                        {
+                          "type": "null"
                         }
-                      },
-                      "additionalProperties": false
+                      ]
                     },
                     "source": {
-                      "type": "string",
-                      "enum": [
-                        "owner",
-                        "verified_source",
-                        "ai_inferred"
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "enum": [
+                            "owner",
+                            "verified_source",
+                            "ai_inferred"
+                          ]
+                        },
+                        {
+                          "type": "null"
+                        }
                       ]
                     },
                     "updatedAt": {
@@ -6410,7 +6627,7 @@
     },
     "annotations": {
       "readOnlyHint": false,
-      "destructiveHint": false,
+      "destructiveHint": true,
       "idempotentHint": true,
       "openWorldHint": false
     }

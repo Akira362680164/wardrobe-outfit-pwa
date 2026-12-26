@@ -144,6 +144,13 @@ const ROLE_RANK: Record<LayoutLayerRole, number> = {
   base: 3,
 };
 
+const ROLE_TO_SEMANTIC_RANK: Record<LayoutLayerRole, number> = {
+  shell: 0,
+  outer: 1.5,
+  mid: 3,
+  base: 5,
+};
+
 const UPPER_SUBCATEGORY_RANK: Record<string, number> = {
   // Rank 0: shell / weatherproof outermost
   hardshell: 0,
@@ -227,30 +234,30 @@ function stableItemKey(item: LayoutItem): string {
  * Explicit layerOrder/layerRole always win; fallback uses subcategory rank,
  * garment cues/warmth/length, and a stable lexical key rather than itemIds order. */
 export function sortUpperIndices(items: readonly LayoutItem[], indices: readonly number[]): number[] {
-  const hasExplicit = indices.some((idx) => {
-    const it = items[idx];
-    return it && (typeof it.layerOrder === 'number' || it.layerRole !== undefined);
-  });
+  const allHaveOrder = indices.length > 0 && indices.every((idx) => typeof items[idx]?.layerOrder === 'number');
 
   return [...indices].sort((aIdx, bIdx) => {
     const a = items[aIdx]!;
     const b = items[bIdx]!;
 
-    if (hasExplicit) {
-      const aOrder = typeof a.layerOrder === 'number' ? a.layerOrder : undefined;
-      const bOrder = typeof b.layerOrder === 'number' ? b.layerOrder : undefined;
+    if (allHaveOrder) {
+      const aOrder = a.layerOrder!;
+      const bOrder = b.layerOrder!;
+      if (aOrder !== bOrder) return aOrder - bOrder;
+
       const aRole = a.layerRole ? ROLE_RANK[a.layerRole] : undefined;
       const bRole = b.layerRole ? ROLE_RANK[b.layerRole] : undefined;
-
-      // Primary explicit order when either provides layerOrder or layerRole
-      const aExplicit = aOrder !== undefined ? aOrder : aRole !== undefined ? aRole : 10 + heuristicUpperRank(a);
-      const bExplicit = bOrder !== undefined ? bOrder : bRole !== undefined ? bRole : 10 + heuristicUpperRank(b);
-      if (aExplicit !== bExplicit) return aExplicit - bExplicit;
-
-      // Secondary role tie-break if both shared same numeric layerOrder
       if (aRole !== undefined && bRole !== undefined && aRole !== bRole) {
         return aRole - bRole;
       }
+    } else {
+      const aSem = a.layerRole ? ROLE_TO_SEMANTIC_RANK[a.layerRole] : heuristicUpperRank(a);
+      const bSem = b.layerRole ? ROLE_TO_SEMANTIC_RANK[b.layerRole] : heuristicUpperRank(b);
+      if (aSem !== bSem) return aSem - bSem;
+
+      const aOrder = typeof a.layerOrder === 'number' ? a.layerOrder : Number.POSITIVE_INFINITY;
+      const bOrder = typeof b.layerOrder === 'number' ? b.layerOrder : Number.POSITIVE_INFINITY;
+      if (aOrder !== bOrder) return aOrder - bOrder;
     }
 
     const aRank = heuristicUpperRank(a);
@@ -754,7 +761,10 @@ function assignAdaptiveBands(
   // 6. Unknown / uncategorized items go to conservative bottom/side safe area (never hat slot!)
   others.forEach((idx, i) => {
     const slot = OTHER_SAFE_SLOTS[i % OTHER_SAFE_SLOTS.length]!;
-    assign(idx, slot.x, slot.y, slot.w, slot.h, slot.rot, 'accent');
+    const cycle = Math.floor(i / OTHER_SAFE_SLOTS.length);
+    const dx = cycle === 0 ? 0 : (cycle % 2 === 1 ? 4 : -4) * Math.ceil(cycle / 2);
+    const dy = cycle === 0 ? 0 : -3 * cycle;
+    assign(idx, slot.x + dx, slot.y + dy, slot.w, slot.h, slot.rot, 'accent');
   });
 }
 
@@ -1019,9 +1029,24 @@ function placeSemanticAccessories(
       return accOverlap + coreOverlap * 0.35;
     };
 
-    const best = candidates.reduce((bestCand, candidate) =>
+    let best = candidates.reduce((bestCand, candidate) =>
       penalty(candidate) < penalty(bestCand) - 0.02 ? candidate : bestCand,
     );
+    const sameRect = (a: Rect, b: Rect) =>
+      Math.abs(a.x - b.x) < 0.5 && Math.abs(a.y - b.y) < 0.5 &&
+      Math.abs(a.w - b.w) < 0.5 && Math.abs(a.h - b.h) < 0.5;
+    if (taken.some((t) => sameRect(t, best))) {
+      const dirs: Array<[number, number]> = [[5, 4], [-5, 4], [5, -4], [-5, -4]];
+      for (let step = 1; step <= 8; step += 1) {
+        const ring = Math.ceil(step / dirs.length);
+        const [ox, oy] = dirs[(step - 1) % dirs.length]!;
+        const shifted = bounded(best.x + ox * ring, best.y + oy * ring, best.w, best.h);
+        if (!taken.some((t) => sameRect(t, shifted))) {
+          best = shifted;
+          break;
+        }
+      }
+    }
     Object.assign(p, best, { emphasis: 'accent' as const });
     if (!['shoes', 'bag', 'head'].includes(kind)) p.rot = 0;
     taken.push(best);

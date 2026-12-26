@@ -1,8 +1,8 @@
 export const DEFAULT_RELEASE_INFO = {
-  releaseVersion: "v2.4.1",
-  minBackendVersion: "v2.4.1",
+  releaseVersion: "v2.4.2",
+  minBackendVersion: "v2.4.2",
   minClientVersion: "v2.2.0",
-  skillVersion: "v2.4.1",
+  skillVersion: "v2.4.2",
   repo: "Akira362680164/wardrobe-outfit-pwa",
 } as const;
 

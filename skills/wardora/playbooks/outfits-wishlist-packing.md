@@ -19,12 +19,13 @@
 - **原子保存 1 主 + 2 备（`setDailyRecommendations`）**：
   - 传入 `date`、`primary`、`backups`（正好 2 套，三套不得重复）、`expectedPlans`（空日传 `[]`，非空传现有计划 `{ planId, expectedRevision }`）、`clientMutationId`。
   - **两件及以上上装或叠穿必传 `layoutMembers`**（`layerRole`: `shell | outer | mid | base`，`layerOrder`: 从外到内 `0, 1, 2...`），并把层搭与推荐理由写入 `notes`（`scene` 保持简短场景名，如“通勤会议”“山野徒步”）。
-  - 已有未确认计划时仅在用户明确同意后传 `replaceExisting: true`；**已确认穿着 / 实穿历史永不覆盖**。
+  - 已有未确认计划时仅在用户明确同意后传 `replaceExisting: true`（尤其避免覆盖用户手动采纳或微调过的计划）；**已确认穿着 / 实穿历史永不覆盖**。
 - **单条调整与状态流转**：
   - `adoptRecommendation`：采用为某日主推（同步传入 `layoutMembers` / `notes`；已穿日不可覆写，报 `precondition_failed`）。
   - `swapBackup`：将备选提升为主推（传最新 `expectedRevision`）。
   - `markWorn` / `cancelWorn`：标记或取消实际穿着（联动更新单品 `wornDates`，并冻结/清理 `actualLayoutMembers`）。
   - `removePlan`：已穿计划必须先 `cancelWorn` 再删除。
+- **动态穿搭档案维护（`updateGarment.patch.wearProfile`）**：按子区块安全合并（省略保留，子键/子区块传 `null` 清除单项，顶层传 `null` 清空全部）。
 - **个人偏好档案维护（`updateWardrobeProfile`）**：仅按用户明确表达更新（首次创建传 `expectedRevision: 0`，修改传当前正整数 `revision`，单项 `null` 清除）。
 - **衣物穿着观察与状态记录（`recordGarmentObservation` / `updateGarmentObservation`）**：
   - 听到用户反馈舒适度、磨脚、起球、版型或层搭体验时，立即调用 `recordGarmentObservation`（`source: "owner"`、带真实情境 `context.scene` / `date` / `layerRole`、**忠实保留原话，不做平均分坍缩**，绝不因“显旧/起球”自动归档衣物）。

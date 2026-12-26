@@ -163,25 +163,27 @@ export function diffDraftSlots(
 /** 显式采用只带 date/title/scene/itemIds/layoutMembers?/notes?/clientMutationId，不携带旧 outfitId 或 planId。 */
 export function buildDraftAdoptArgs(draft: TodayDraft, clientMutationId: string): DraftAdoptArgs {
   const layoutMembers = cloneLayoutMembers(draft.layoutMembers);
+  const itemsChanged = !sameIdList(draft.itemIds, draft.originalItemIds);
   return {
     date: draft.date,
     title: draft.baseTitle,
     scene: draft.baseScene,
     itemIds: [...draft.itemIds],
     ...(layoutMembers ? { layoutMembers } : {}),
-    ...(draft.baseNotes ? { notes: draft.baseNotes } : {}),
+    ...(draft.baseNotes && !itemsChanged ? { notes: draft.baseNotes } : {}),
     clientMutationId,
   };
 }
 
 export function draftPayloadSignature(draft: TodayDraft): string {
+  const itemsChanged = !sameIdList(draft.itemIds, draft.originalItemIds);
   return JSON.stringify({
     date: draft.date,
     title: draft.baseTitle,
     scene: draft.baseScene ?? null,
     itemIds: draft.itemIds,
     layoutMembers: draft.layoutMembers ?? [],
-    notes: draft.baseNotes ?? null,
+    notes: itemsChanged ? null : (draft.baseNotes ?? null),
   });
 }
 

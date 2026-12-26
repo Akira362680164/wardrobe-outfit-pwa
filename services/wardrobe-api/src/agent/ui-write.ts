@@ -1,12 +1,12 @@
 import { applyGarmentReviewPatch } from "../workspace/garment-review.js";
+import { GarmentObservationStoredSchema } from "../workspace/payload-normalizer.js";
 import { z } from "zod";
 import { agentImageInput, type StagedUiImage } from "./ui-image-write.js";
 import {
   GarmentMeasurementsSchema,
   GarmentObservationInputSchema,
-  GarmentObservationSchema,
   GarmentReviewIssuesSchema,
-  GarmentWearProfileSchema,
+  GarmentWearProfilePatchSchema,
   ImageProvenanceSchema,
   MAX_OBSERVATIONS_PER_GARMENT,
   ObservationSentimentSchema,
@@ -79,7 +79,7 @@ const garmentPatch = attributes.extend({
   fitNotes: z.string().max(1000).nullable().optional(),
   aiStyleAdvice: styleAdviceSchema.nullable().optional(),
   measurements:GarmentMeasurementsSchema.nullable().optional(),
-  wearProfile:GarmentWearProfileSchema.nullable().optional(),
+  wearProfile:GarmentWearProfilePatchSchema.nullable().optional(),
   needsReview:z.boolean().optional(),
   reviewIssues:GarmentReviewIssuesSchema.optional(),
 }).strict();
@@ -208,9 +208,50 @@ async function location(ctx: Ctx, identifier?: string): Promise<string> {
 function assertLayoutMembersMatchItems(layoutMembers: OutfitLayoutMember[] | undefined, itemIds: readonly string[]) {
   if (!layoutMembers) return;
   const allowed = new Set(itemIds);
+  const seenZoneOrder = new Set<string>();
   for (const m of layoutMembers) {
     if (!allowed.has(m.garmentId)) invalid("layoutMembers 中的 garmentId 必须包含在当前 itemIds 中");
+    if (typeof m.layerOrder === "number") {
+      const key = `${m.bodyZone ?? "upper"}:${m.layerOrder}`;
+      if (seenZoneOrder.has(key)) invalid("同一身体区域内的 layerOrder 不能重复");
+      seenZoneOrder.add(key);
+    }
   }
+}
+function assertGarmentActiveForPlan(garment: WorkspaceEntity) {
+  if (garment.payload.status === "repair" || garment.payload.status === "archived") {
+    invalid("维修中或已归档的衣物不能加入新推荐计划");
+  }
+}
+const WEAR_PROFILE_SECTIONS = ["layerSuitability", "sceneSuitability", "functionalFeatures", "styleAffinity"] as const;
+function mergeWearProfile(existingRaw: unknown, patchRaw: unknown): Dict | null {
+  if (patchRaw === null) return null;
+  const existing = record(existingRaw);
+  const patch = record(patchRaw);
+  const merged: Dict = { ...existing };
+  for (const key of WEAR_PROFILE_SECTIONS) {
+    if (!Object.hasOwn(patch, key)) continue;
+    const sectionPatch = patch[key];
+    if (sectionPatch === null) {
+      delete merged[key];
+    } else if (sectionPatch && typeof sectionPatch === "object" && !Array.isArray(sectionPatch)) {
+      const nextSection: Dict = { ...record(existing[key]) };
+      for (const [sk, sv] of Object.entries(sectionPatch)) {
+        if (sv === null) delete nextSection[sk];
+        else if (sv !== undefined) nextSection[sk] = sv;
+      }
+      if (Object.keys(nextSection).length) merged[key] = nextSection;
+      else delete merged[key];
+    }
+  }
+  if (Object.hasOwn(patch, "source")) {
+    if (patch.source === null) delete merged.source;
+    else if (typeof patch.source === "string") merged.source = patch.source;
+  }
+  const hasContent = WEAR_PROFILE_SECTIONS.some((k) => merged[k] !== undefined) || merged.source !== undefined;
+  if (!hasContent) return null;
+  merged.updatedAt = typeof patch.updatedAt === "string" ? patch.updatedAt : new Date().toISOString();
+  return merged;
 }
 function assertSafeFreeText(text: string | null | undefined) {
   if (typeof text !== "string") return;
@@ -219,11 +260,11 @@ function assertSafeFreeText(text: string | null | undefined) {
     invalid("备注文本中禁止包含敏感签名 URL");
   }
 }
-function readObservations(entity: WorkspaceEntity): GarmentObservation[] {
+function readObservations(entity: WorkspaceEntity): Array<GarmentObservation & Dict> {
   if (!Array.isArray(entity.payload.observations)) return [];
   return entity.payload.observations.flatMap((entry) => {
-    const parsed = GarmentObservationSchema.safeParse(entry);
-    return parsed.success ? [parsed.data] : [];
+    const parsed = GarmentObservationStoredSchema.safeParse(entry);
+    return parsed.success ? [parsed.data as GarmentObservation & Dict] : [];
   });
 }
 function mergeAttributes(entity: WorkspaceEntity, patch: Dict): Dict {
@@ -404,9 +445,8 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
         const advice = record(patch.aiStyleAdvice);
         patch.aiStyleAdvice = { ...advice, generatedAt: typeof advice.generatedAt === "string" ? advice.generatedAt : new Date().toISOString() };
       }
-      if (resource === "garments" && patch.wearProfile && typeof patch.wearProfile === "object" && !Array.isArray(patch.wearProfile)) {
-        const wp = record(patch.wearProfile);
-        patch.wearProfile = { ...wp, updatedAt: typeof wp.updatedAt === "string" ? wp.updatedAt : new Date().toISOString() };
+      if (resource === "garments" && patch.wearProfile !== undefined) {
+        patch.wearProfile = mergeWearProfile(entity.payload.wearProfile, patch.wearProfile);
       }
       if(resource==="wishlist"&&patch.assessment!==undefined) {
         patch.aiAssessment=await verifiedAssessment(ctx,assessmentSchema.parse(patch.assessment));
@@ -440,15 +480,16 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
         if (a.patch.layoutMembers && a.patch.layoutMembers !== null) {
           assertLayoutMembersMatchItems(a.patch.layoutMembers, effectiveItemIds);
         }
-        const wornPlans = (await all(ctx, "outfit-plans")).filter(p =>
-          (p.payload.outfitId === entity.id || p.payload.actualOutfitId === entity.id) &&
-          planStatus(p) === "worn" &&
-          (!Array.isArray(p.payload.actualGarmentIds) || (prevLayoutArr?.length && !Array.isArray(p.payload.actualLayoutMembers))),
-        );
+        const wornPlans = (await all(ctx, "outfit-plans")).filter(p => {
+          if ((p.payload.outfitId !== entity.id && p.payload.actualOutfitId !== entity.id) || planStatus(p) !== "worn") return false;
+          const needGarmentSnap = a.patch.itemIds !== undefined && !Array.isArray(p.payload.actualGarmentIds);
+          const needLayoutSnap = !Array.isArray(p.payload.actualLayoutMembers);
+          return needGarmentSnap || needLayoutSnap;
+        });
         for (const [idx, plan] of wornPlans.entries()) {
           const snap: Dict = { ...plan.payload };
           if (!Array.isArray(snap.actualGarmentIds) && a.patch.itemIds !== undefined) snap.actualGarmentIds = previousItemIds;
-          if (!Array.isArray(snap.actualLayoutMembers) && prevLayoutArr?.length) snap.actualLayoutMembers = prevLayoutArr;
+          if (!Array.isArray(snap.actualLayoutMembers)) snap.actualLayoutMembers = prevLayoutArr ?? [];
           await update(ctx, "outfit-plans", plan, snap, [], "snapshot-worn-" + idx);
         }
         if (a.patch.itemIds !== undefined) {
@@ -616,7 +657,10 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
       // Validate ALL candidate links before replacing anything; further errors
       // during delete/create/promote still roll back the entire UI receipt.
       for(const choice of choices){
-        for(const garmentId of choice.itemIds)await row(ctx,"garments",garmentId);
+        for(const garmentId of choice.itemIds){
+          const g = await row(ctx,"garments",garmentId);
+          assertGarmentActiveForPlan(g);
+        }
         if(choice.outfitId){
           const outfit=await readItem(ctx,"outfits",choice.outfitId) as {itemIds:string[]};
           if(!sameIds(outfit.itemIds,choice.itemIds))invalid("套装与衣物选择不一致");
@@ -712,6 +756,10 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
         if (planStatus(source) !== "planned") precondition("只能采用尚未穿着的计划");
       }
       // A draft creates a new plan, preserving the old primary as a backup, rather than silently overwriting it.
+      for (const garmentId of a.itemIds) {
+        const g = await row(ctx, "garments", garmentId);
+        assertGarmentActiveForPlan(g);
+      }
       const plan = await makePlan(ctx,a);
       await primary(ctx,plan);
       return { plan:await readItem(ctx,"outfit-plans",plan.id),syncVersion:await rev(ctx) };
@@ -841,8 +889,14 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
       await check(ctx, "garments", entity, a.expectedRevision);
       assertSafeFreeText(a.observation.note);
       if (a.observation.context?.scene) assertSafeFreeText(a.observation.context.scene);
-      if (a.observation.context?.outfitId) await row(ctx, "outfits", a.observation.context.outfitId);
-      if (a.observation.context?.planId) await row(ctx, "outfit-plans", a.observation.context.planId);
+      if (a.observation.context?.outfitId) {
+        const outfit = await readItem(ctx, "outfits", a.observation.context.outfitId) as { itemIds: string[] };
+        if (!outfit.itemIds.includes(a.garmentId)) invalid("观察记录关联的套装不包含该衣物");
+      }
+      if (a.observation.context?.planId) {
+        const plan = await readItem(ctx, "outfit-plans", a.observation.context.planId) as { itemIds: string[] };
+        if (!plan.itemIds.includes(a.garmentId)) invalid("观察记录关联的计划不包含该衣物");
+      }
       const current = readObservations(entity);
       if (current.length >= MAX_OBSERVATIONS_PER_GARMENT) {
         invalid(`单件衣物观察记录已达上限（${MAX_OBSERVATIONS_PER_GARMENT} 条），请先归并或清理旧记录`);
@@ -890,9 +944,7 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
         updated = target;
         nextList = current.map((o, i) => (i === idx ? target : o));
       }
-      const payload: Dict = { ...entity.payload };
-      if (nextList.length) payload.observations = nextList;
-      else delete payload.observations;
+      const payload: Dict = { ...entity.payload, observations: nextList };
       await update(ctx, "garments", entity, payload, [], "update-observation");
       return {
         item: await readItem(ctx, "garments", entity.id),

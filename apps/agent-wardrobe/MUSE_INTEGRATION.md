@@ -16,7 +16,7 @@
 ## React 页面 actions（现代入口）
 
 - 客户端使用 `createRemoteSource("muse", "./actions")`；同源参考适配器见 [host/wardrobe-host.mjs](host/wardrobe-host.mjs) 与 [host/README.md](host/README.md)，转发至 `POST /api/agent/ui/actions`，图片走 `wardrobe-assets/{resource}/{entityId}/{assetId}/{variant}`。
-- 现代 HTTP 入口支持 **38 个 UI + 天气 actions**（15 只读 + 23 写入，另有 MCP 专属图片分块工具 `getWardrobeImage` 与 3 个兼容 `snake_case` 工具，合计 **42 个 MCP 工具**）；完整签名与权限矩阵见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md) 与 `docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json`。
+- 现代 HTTP 入口支持 **42 个 UI + 天气 actions**（16 只读 + 26 写入，另有 MCP 专属图片分块工具 `getWardrobeImage` 与 3 个兼容 `snake_case` 工具，合计 **46 个 MCP 工具**）；完整签名与权限矩阵见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md) 与 `docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json`。
 - 成功均为 `{data}`，失败为 `{error:{code,message,current?}}`，区分 `revision_conflict`、`mutation_conflict`、`mutation_in_progress`、`precondition_failed`、`rate_limited`（429 + 安全 `Retry-After`）。
 - `create_garment` 已原地加固：保留 `snake_case` 与历史回执命名空间 `muse:createGarment:v1:...`，统一走严格 `prepareUiImage`、事务内授权校验并动态校验 `images:read`。
 - 历史迁移已至 `0032_weather_exact_date_overrides.sql`（单日天气城市独立覆盖）。
@@ -38,7 +38,7 @@
 
 ## 远程 MCP
 
-远程端点为 `https://api.zhengfangapps.cloud/wardrobe/mcp`，使用 Streamable HTTP JSON-RPC 2.0。支持 `initialize`、`ping`、`tools/list`、`tools/call`。当前共 **42 个工具**（3 个兼容 `snake_case` + 38 个现代 UI/天气工具 + MCP 专属 `getWardrobeImage`）；动态权限下纯文字创建/编辑套装与种草无需 `images:read`，涉及图像读取/上传/主图/来源字段需额外 `images:read`。精确列表见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md)。
+远程端点为 `https://api.zhengfangapps.cloud/wardrobe/mcp`，使用 Streamable HTTP JSON-RPC 2.0。支持 `initialize`、`ping`、`tools/list`、`tools/call`。当前共 **46 个工具**（3 个兼容 `snake_case` + 42 个现代 UI/天气工具 + MCP 专属 `getWardrobeImage`）；动态权限下纯文字创建/编辑套装与种草无需 `images:read`，涉及图像读取/上传/主图/来源字段需额外 `images:read`。精确列表见 [tool-cheatsheet.md](../../skills/wardora/references/tool-cheatsheet.md)。
 
 ## 联调验收
 

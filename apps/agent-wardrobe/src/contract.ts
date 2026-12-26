@@ -215,6 +215,7 @@ export interface Garment {
   measurements?: GarmentMeasurements;
   wearProfile?: GarmentWearProfile;
   observationCount?: number;
+  unresolvedObservationCount?: number;
   observationHighlights?: GarmentObservationHighlight[];
   observations?: GarmentObservation[];
   notes?: string;

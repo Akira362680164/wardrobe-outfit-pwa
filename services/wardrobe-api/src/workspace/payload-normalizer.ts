@@ -1,4 +1,4 @@
-import { GarmentMeasurementsSchema, GarmentObservationSchema, GarmentWearProfileSchema, type GarmentMeasurements, type GarmentReviewIssue, type GarmentWearProfile } from "@wardrobe/cloud-contracts";
+import { GarmentMeasurementsSchema, GarmentObservationSchema, GarmentWearProfileSchema, ObservationContextSchema, type GarmentMeasurements, type GarmentReviewIssue, type GarmentWearProfile } from "@wardrobe/cloud-contracts";
 import { normalizeGarmentReview } from "./garment-review.js";
 import { WorkspaceApiError } from "./errors.js";
 import {
@@ -10,6 +10,16 @@ import {
   type GarmentCategory,
   type SystemColor,
 } from "@wardrobe/domain-catalog";
+
+/** Forward-compatible stored observation schema: preserves unknown future keys across unrelated edits. */
+export const GarmentObservationStoredSchema = GarmentObservationSchema.extend({
+  context: ObservationContextSchema.passthrough().optional(),
+}).passthrough();
+
+/** Forward-compatible read observation schema: strips unknown future keys without dropping valid records. */
+export const GarmentObservationReadSchema = GarmentObservationSchema.extend({
+  context: ObservationContextSchema.strip().optional(),
+}).strip();
 
 type NormalizedColorInfo =
   | { mode: "single"; primary: SystemColor | "未标注" }
@@ -43,10 +53,12 @@ export function normalizeGarmentPayload(payload: Record<string, unknown>): Recor
     else delete next.wearProfile;
   }
   if(Array.isArray(payload.observations)){
-    next.observations=payload.observations.flatMap(entry=>{
-      const parsed=GarmentObservationSchema.safeParse(entry);
+    const kept=payload.observations.flatMap(entry=>{
+      const parsed=GarmentObservationStoredSchema.safeParse(entry);
       return parsed.success?[parsed.data]:[];
     });
+    if(kept.length)next.observations=kept;
+    else delete next.observations;
   }
   return next;
 }

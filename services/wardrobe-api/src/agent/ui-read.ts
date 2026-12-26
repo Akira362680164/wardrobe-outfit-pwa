@@ -1,9 +1,9 @@
 import { projectGarmentReview } from "../workspace/garment-review.js";
+import { GarmentObservationReadSchema } from "../workspace/payload-normalizer.js";
 import { getColorHueFamily, COLOR_HUE_GROUPS } from "@wardrobe/domain-catalog";
 import { z } from "zod";
 import {
   GarmentMeasurementsSchema,
-  GarmentObservationSchema,
   GarmentWearProfileSchema,
   ImageForegroundBoxSchema,
   ImageProvenanceSchema,
@@ -115,14 +115,24 @@ function base(e: WorkspaceEntity, resource: string, scopes: string[]) {
 }
 function parseObservations(raw: unknown): GarmentObservation[] {
   return arr(raw).flatMap((entry) => {
-    const parsed = GarmentObservationSchema.safeParse(entry);
+    const parsed = GarmentObservationReadSchema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
   });
+}
+function observationPriority(o: GarmentObservation): number {
+  if (o.sentiment === "negative") return 0;
+  if ((o.topic === "comfort" || o.topic === "condition" || o.topic === "fit") && o.sentiment !== "positive") return 0;
+  if (o.sentiment === "positive") return 2;
+  return 1;
 }
 function observationHighlights(observations: GarmentObservation[]): GarmentObservationHighlight[] {
   return observations
     .filter((o) => !o.resolvedAt)
-    .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt))
+    .sort((a, b) => {
+      const pDiff = observationPriority(a) - observationPriority(b);
+      if (pDiff !== 0) return pDiff;
+      return b.recordedAt.localeCompare(a.recordedAt);
+    })
     .slice(0, MAX_OBSERVATION_HIGHLIGHTS)
     .map((o) => ({
       id: o.id,
@@ -148,11 +158,13 @@ export function projectGarment(e: WorkspaceEntity, scopes: string[], opts: { inc
   const measurements=GarmentMeasurementsSchema.safeParse(p.measurements);
   const wearProfile=GarmentWearProfileSchema.safeParse(p.wearProfile);
   const observations=parseObservations(p.observations);
+  const unresolvedCount=observations.filter((o)=>!o.resolvedAt).length;
   const highlights=observationHighlights(observations);
   return {
     ...base(e,"garments",scopes), ...(measurements.success ? {measurements:measurements.data} : {}),
     ...(wearProfile.success ? {wearProfile:wearProfile.data} : {}),
     ...(observations.length ? {observationCount:observations.length} : {}),
+    ...(unresolvedCount ? {unresolvedObservationCount:unresolvedCount} : {}),
     ...(opts.includeFullObservations ? (observations.length ? {observations} : {}) : (highlights.length ? {observationHighlights:highlights} : {})),
     formality:num(p.formality), warmth:num(p.warmth), fitNotes:opt(p.fitNotes), locationId:str(p.locationId,"home"),
     status:status.safeParse(p.status).data ?? "active", wornDates:texts(p.wornDates), ...projectGarmentReview(p),
@@ -206,7 +218,7 @@ export function projectPlan(e: WorkspaceEntity, relations: UiRelations) {
   const p=e.payload, worn=p.status==="worn"||p.worn===true;
   const outfit=relations.outfits.find(o=>o.id===(worn ? p.actualOutfitId ?? p.outfitId : p.outfitId));
   const itemIds=resolveUiGarmentIds(worn && Array.isArray(p.actualGarmentIds) ? p.actualGarmentIds : p.garmentIds ?? p.itemIds ?? outfit?.payload.garmentIds ?? outfit?.payload.legacyItemIds ?? outfit?.payload.itemIds,relations.garments);
-  const rawLayout=worn ? (p.actualLayoutMembers ?? p.layoutMembers ?? outfit?.payload.layoutMembers) : (p.layoutMembers ?? outfit?.payload.layoutMembers);
+  const rawLayout=worn ? (Array.isArray(p.actualLayoutMembers) ? p.actualLayoutMembers : (p.layoutMembers ?? outfit?.payload.layoutMembers)) : (p.layoutMembers ?? outfit?.payload.layoutMembers);
   const layoutMembers=filterLayoutMembers(rawLayout,itemIds);
   return { id:e.id, revision:e.revision, date:str(p.date), role:p.isPrimary===true || (p.isPrimary===undefined && p.role==="primary") ? "primary" : "backup",
     status:worn ? "worn" : p.status==="skipped" ? "skipped" : "planned",
@@ -253,7 +265,7 @@ export async function readUiAction(action:string,args:Record<string,unknown>,ctx
     const row=profiles.find(e=>e.payload.profileType===WardrobePreferenceProfileType);
     if(!row)return {exists:false,revision:0,profile:{},updatedAt:null};
     const {profileType:_pt,updatedAt:_ua,...rest}=row.payload;
-    const parsed=WardrobePreferenceProfileSchema.safeParse(rest);
+    const parsed=WardrobePreferenceProfileSchema.strip().safeParse(rest);
     return {exists:true,revision:row.revision,profile:parsed.success?parsed.data:{},updatedAt:row.updatedAt};
   }
   if(action==="listGarments"){

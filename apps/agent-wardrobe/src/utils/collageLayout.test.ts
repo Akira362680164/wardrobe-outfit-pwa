@@ -473,4 +473,39 @@ describe('Phase 0 semantic layering, Fig A/B/C regressions, Japanese styles & fo
     expect(padded[0].w / base[0].w).toBeLessThanOrEqual(1.26);
     padded.forEach(assertRotatedInside);
   });
+
+  it('keeps partial layoutMembers anchored semantically so an annotated base tee never jumps to leftmost coat slot', () => {
+    const partial = [
+      { id: 'shell', category: 'tops', subcategory: 'hardshell', name: '硬壳冲锋衣' },
+      { id: 'down', category: 'tops', subcategory: 'down_jacket', name: '羽绒服' },
+      { id: 'tee', category: 'tops', subcategory: 't_shirt', name: '白T恤', layerRole: 'base' as const, layerOrder: 2 },
+      { id: 'pants', category: 'pants', subcategory: 'jeans', name: '牛仔裤' },
+      { id: 'shoes', category: 'shoes', subcategory: 'sneakers', name: '球鞋' },
+    ];
+    const [shell, down, tee] = buildCollageLayout(partial);
+    expect(shell.x).toBe(3);
+    expect(shell.x).toBeLessThan(down.x);
+    expect(down.x).toBeLessThan(tee.x);
+  });
+
+  it('separates overflow other items and repeated earrings into distinct rects', () => {
+    const rectKey = (p: CollagePlacement) => `${p.x},${p.y},${p.w},${p.h}`;
+    const manyOther = buildCollageLayout(
+      Array.from({ length: 6 }, (_, i) => ({ id: `o-${i}`, category: 'mystery', name: `未知${i}` })),
+    );
+    expect(new Set(manyOther.map(rectKey)).size).toBe(6);
+
+    const manyEarrings = buildCollageLayout([
+      { id: 'coat', category: 'tops', subcategory: 'overcoat', name: '大衣' },
+      { id: 'pants', category: 'pants', subcategory: 'jeans', name: '长裤' },
+      ...Array.from({ length: 5 }, (_, i) => ({
+        id: `e-${i}`,
+        category: 'jewelry',
+        subcategory: 'earrings',
+        name: `耳饰${i}`,
+      })),
+    ]);
+    const earringPlacements = manyEarrings.slice(2);
+    expect(new Set(earringPlacements.map(rectKey)).size).toBe(5);
+  });
 });

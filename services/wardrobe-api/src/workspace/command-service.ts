@@ -551,7 +551,7 @@ async function markGarmentPlanWornTransaction(tx: Tx, input: { entityId: string;
   const nextPayload = {
     ...payload, status: "worn", wornDateLinked: dateKey, wearOrigin: "planned_confirmed", plannedBeforeWorn: true,
     isPrimaryActual: Boolean(payload.isPrimary), actualGarmentIds: garmentIds, actualGarmentSnapshots: snapshots,
-    ...(Array.isArray(payload.layoutMembers) ? { actualLayoutMembers: payload.layoutMembers } : {}),
+    actualLayoutMembers: Array.isArray(payload.layoutMembers) ? payload.layoutMembers : [],
     updatedAt: now.toISOString(),
   };
   const revision = row.revision + 1;
@@ -723,11 +723,11 @@ async function markOutfitWearTransaction(
           await appendChange(tx, input.userId, "outfitPlan", other.id, "update", other.revision + 1, demoted);
         }
       }
-      const rawLayout = Array.isArray(payload.layoutMembers) ? payload.layoutMembers : Array.isArray(outfitPayload.layoutMembers) ? outfitPayload.layoutMembers : undefined;
+      const rawLayout = Array.isArray(payload.layoutMembers) ? payload.layoutMembers : Array.isArray(outfitPayload.layoutMembers) ? outfitPayload.layoutMembers : [];
       const nextPayload = {
         ...payload, status: "worn", wornDateLinked: dateKey, actualOutfitId: canonicalOutfitId,
         actualGarmentIds: wornGarmentIds,
-        ...(rawLayout ? { actualLayoutMembers: rawLayout } : {}),
+        actualLayoutMembers: rawLayout,
         wearOrigin: "planned_confirmed", plannedBeforeWorn: true, isPrimaryActual: wantsPrimaryActual, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: planned.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: canonicalOutfitId, updatedAt: now }).where(eq(planTable.id, planned.id));
@@ -737,7 +737,7 @@ async function markOutfitWearTransaction(
       const payload = {
         date: dateKey, outfitId: canonicalOutfitId, actualOutfitId: canonicalOutfitId,
         actualGarmentIds: wornGarmentIds,
-        ...(Array.isArray(outfitPayload.layoutMembers) ? { actualLayoutMembers: outfitPayload.layoutMembers } : {}),
+        actualLayoutMembers: Array.isArray(outfitPayload.layoutMembers) ? outfitPayload.layoutMembers : [],
         status: "worn", wornDateLinked: dateKey, wearOrigin: "manual_actual", plannedBeforeWorn: false,
         isPrimaryActual: !sameDay.some((row) => asRecord(row.payload).status === "worn"), createdAt: now.toISOString(), updatedAt: now.toISOString(),
       };
@@ -792,12 +792,25 @@ async function cancelOutfitWearTransaction(
     ...cancelledPlans.flatMap((plan) => stringList(asRecord(plan.payload).actualGarmentIds)),
     ...matchingEvents.flatMap((row) => typeof asRecord(row.payload).garmentId === "string" ? [String(asRecord(row.payload).garmentId)] : []),
   ]);
+  const otherWorn = sameDay.filter((row) => !cancelledPlans.some((cancelled) => cancelled.id === row.id) && asRecord(row.payload).status === "worn");
+  const otherOutfitIds = otherWorn.map((row) => String(asRecord(row.payload).actualOutfitId ?? asRecord(row.payload).outfitId ?? ""));
+  const remainingPrimary = otherWorn.find((row) => asRecord(row.payload).isPrimaryActual) ?? otherWorn[0];
+  const remainingOutfitId = remainingPrimary ? String(asRecord(remainingPrimary.payload).actualOutfitId ?? asRecord(remainingPrimary.payload).outfitId ?? "") : undefined;
+  const changedToRestore = !remainingOutfitId
+    ? sameDay.filter((row) => asRecord(row.payload).status === "changed" && asRecord(row.payload).actualOutfitId === canonicalOutfitId)
+    : [];
+  const otherPlannedPrimaryExists = sameDay.some(
+    (row) => !cancelledPlans.some((c) => c.id === row.id) && asRecord(row.payload).status === "planned" && asRecord(row.payload).isPrimary === true,
+  );
+  let primaryClaimed = otherPlannedPrimaryExists || changedToRestore.some((row) => asRecord(row.payload).isPrimary === true);
+
   for (const plan of cancelledPlans) {
     const payload = asRecord(plan.payload);
     if (payload.wearOrigin === "planned_confirmed" || payload.plannedBeforeWorn) {
-      const hasOtherPrimary = sameDay.some((row) => row.id !== plan.id && asRecord(row.payload).status === "planned" && asRecord(row.payload).isPrimary);
+      const nextIsPrimary = !primaryClaimed;
+      if (nextIsPrimary) primaryClaimed = true;
       const nextPayload = {
-        ...payload, status: "planned", isPrimary: !hasOtherPrimary, wornDateLinked: undefined,
+        ...payload, status: "planned", isPrimary: nextIsPrimary, wornDateLinked: undefined,
         actualOutfitId: undefined, actualGarmentIds: undefined, actualLayoutMembers: undefined, wearOrigin: undefined, plannedBeforeWorn: undefined, isPrimaryActual: undefined, updatedAt: now.toISOString(),
       };
       await tx.update(planTable).set({ revision: plan.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: null, updatedAt: now }).where(eq(planTable.id, plan.id));
@@ -808,8 +821,6 @@ async function cancelOutfitWearTransaction(
     }
   }
 
-  const otherWorn = sameDay.filter((row) => !cancelledPlans.some((cancelled) => cancelled.id === row.id) && asRecord(row.payload).status === "worn");
-  const otherOutfitIds = otherWorn.map((row) => String(asRecord(row.payload).actualOutfitId ?? asRecord(row.payload).outfitId ?? ""));
   const allOutfits = await tx.select().from(outfitTable).where(and(eq(outfitTable.userId, input.userId), isNull(outfitTable.deletedAt))) as any[];
   const otherOutfits=allOutfits.filter(row=>otherOutfitIds.includes(row.id));
   const otherDirectGarmentIds=new Set(otherWorn.flatMap(row=>{
@@ -835,13 +846,17 @@ async function cancelOutfitWearTransaction(
     await appendChange(tx, input.userId, "garment", garment.id, "update", garment.revision + 1, nextPayload);
   }
 
-  const remainingPrimary = otherWorn.find((row) => asRecord(row.payload).isPrimaryActual) ?? otherWorn[0];
-  const remainingOutfitId = remainingPrimary ? String(asRecord(remainingPrimary.payload).actualOutfitId ?? asRecord(remainingPrimary.payload).outfitId ?? "") : undefined;
+  let restoredChangedPrimary = otherPlannedPrimaryExists;
   for (const plan of sameDay.filter((row) => asRecord(row.payload).status === "changed" && asRecord(row.payload).actualOutfitId === canonicalOutfitId)) {
     const payload = asRecord(plan.payload);
-    const nextPayload = remainingOutfitId
-      ? { ...payload, actualOutfitId: remainingOutfitId, updatedAt: now.toISOString() }
-      : { ...payload, status: "planned", actualOutfitId: undefined, updatedAt: now.toISOString() };
+    let nextPayload: Record<string, unknown>;
+    if (remainingOutfitId) {
+      nextPayload = { ...payload, actualOutfitId: remainingOutfitId, updatedAt: now.toISOString() };
+    } else {
+      const nextIsPrimary = payload.isPrimary === true && !restoredChangedPrimary;
+      if (nextIsPrimary) restoredChangedPrimary = true;
+      nextPayload = { ...payload, status: "planned", isPrimary: nextIsPrimary, actualOutfitId: undefined, updatedAt: now.toISOString() };
+    }
     await tx.update(planTable).set({ revision: plan.revision + 1, originDeviceId: input.deviceId, payload: nextPayload, actualOutfitId: uuidOrNull(remainingOutfitId), updatedAt: now }).where(eq(planTable.id, plan.id));
     await appendChange(tx, input.userId, "outfitPlan", plan.id, "update", plan.revision + 1, nextPayload);
   }
