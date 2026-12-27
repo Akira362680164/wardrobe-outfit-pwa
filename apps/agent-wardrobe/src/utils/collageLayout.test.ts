@@ -1,8 +1,9 @@
+// C4 compatibility suite. The joint-scale contract has separate scene tests.
 import { describe, expect, it } from 'vitest';
 import type { ImageRef } from '../contract';
 import { GARMENT_CATEGORY_CATALOG } from '../generated/catalog';
 import {
-  buildCollageLayout,
+  buildLegacyCollageLayout as buildCollageLayout,
   COLLAGE_ASPECT_RATIO,
   pickPrimaryImage,
   roleForCategory,
@@ -352,7 +353,7 @@ describe('pickPrimaryImage', () => {
 describe('Phase 0 semantic layering, Fig A/B/C regressions, Japanese styles & foregroundBox', () => {
   const inHatSlot = (p: CollagePlacement) => p.x >= 70 && p.y <= 15 && p.w <= 26;
 
-  it('fixes Fig A (down + fleece + tee + pants + boots + backpack) with no upper item in hat slot and backpack outer-left', () => {
+  it('fixes Fig A (down + fleece + tee + pants + boots + backpack) with no upper item in hat slot and backpack in the dedicated space', () => {
     const items = [
       { id: 'down', category: 'tops', subcategory: 'down_jacket', name: '羽绒外套' },
       { id: 'fleece', category: 'tops', subcategory: 'fleece_jacket', name: '抓绒中层' },
@@ -368,9 +369,14 @@ describe('Phase 0 semantic layering, Fig A/B/C regressions, Japanese styles & fo
       expect(inHatSlot(u)).toBe(false);
       assertRotatedInside(u);
     });
-    expect(pack.x).toBeLessThanOrEqual(8);
-    expect(pack.y).toBeGreaterThanOrEqual(52);
-    expect(overlapArea(pack, tee)).toBe(0);
+    // Category-default hiking_backpack is a large dedicated bag (size→capacity→subtype fallback),
+    // never the bare legacy accessory slot, and reserves its own space beside the garments.
+    expect(pack.x).toBeGreaterThan(35);
+    expect(pack.x + pack.w).toBeLessThanOrEqual(pants.x + 1);
+    expect(pack.y).toBeGreaterThanOrEqual(40);
+    expect(pack.h).toBeGreaterThanOrEqual(45);
+    expect(pack.z).toBeGreaterThan(Math.max(down.z, fleece.z, tee.z, pants.z, boots.z));
+    expect(overlapArea(pack, tee)).toBeLessThan(1);
     [pants, boots, pack].forEach(assertRotatedInside);
   });
 
@@ -389,8 +395,10 @@ describe('Phase 0 semantic layering, Fig A/B/C regressions, Japanese styles & fo
     expect(inHatSlot(shell)).toBe(false);
     expect(inHatSlot(down)).toBe(false);
     expect(inHatSlot(tee)).toBe(false);
-    expect(pack.x).toBeLessThanOrEqual(8);
-    expect(pack.y).toBeGreaterThanOrEqual(52);
+    expect(pack.x).toBeGreaterThan(35);
+    expect(pack.x + pack.w).toBeLessThanOrEqual(100);
+    expect(pack.y).toBeGreaterThanOrEqual(40);
+    expect(pack.h).toBeGreaterThanOrEqual(45);
     buildCollageLayout(items).forEach(assertRotatedInside);
   });
 

@@ -32,7 +32,8 @@ import { pickPrimaryImage } from '../utils/collageLayout';
 import {addAuthorityDays} from "../utils/weatherForecast";
 import {WeatherForecastCards} from "./WeatherForecastCards";
 import {TomorrowOutfitPreview} from "./TomorrowOutfitPreview";
-import { OutfitCollage } from './OutfitCollage';
+import { JOINT_COLLAGE, OutfitCollage } from './OutfitCollage';
+import { buildOwnedCollageMembers } from '../utils/collageMembers';
 import {
   AlertCircle,
   Check,
@@ -287,10 +288,11 @@ export function TodayView({
   const hasDirtyDraft = Boolean(draft && isDraftDirty(draft));
   const currentItemIds = draft ? draft.itemIds : activePlan?.itemIds ?? [];
   const currentLayoutMembers = draft ? draft.layoutMembers : activePlan?.layoutMembers;
-  const mainCollageItems = currentItemIds.map((id) => ({
-    id,
-    garment: garmentMap.get(id),
-  }));
+  const mainCollage = buildOwnedCollageMembers(currentItemIds, garmentMap, currentLayoutMembers);
+  const mainCollageItems = JOINT_COLLAGE
+    ? mainCollage.items
+    : currentItemIds.map((id) => ({ id, garment: garmentMap.get(id) }));
+  const mainLayoutMembers = JOINT_COLLAGE ? mainCollage.layoutMembers : currentLayoutMembers;
   const baseReason = resolvePlanReason(activePlan, today.latestPush);
   const draftSummary =
     draftChangeCount > 0 ? `已换 ${draftChangeCount} 件，尚未采用` : '草稿未采用';
@@ -300,7 +302,7 @@ export function TodayView({
       ? '取消已穿后可切换'
       : null;
   const garmentIndexLoading = garmentsQuery.isLoading;
-  const garmentsRefresh = () => garmentsQuery.refetch();
+  const garmentsRefresh = () => garmentsQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined);
 
   const sheetSelectedId = sheet ? currentItemIds[sheet.index] : undefined;
   const sheetOpen = Boolean(sheet && sheetSelectedId);
@@ -430,7 +432,7 @@ export function TodayView({
         <button type="button" role="tab" aria-selected={planDay==="tomorrow"} className={'seg-btn '+(planDay==="tomorrow"?'active':'')} disabled={Boolean(pendingKey||sheetOpen||hasDirtyDraft||adoptError)} onClick={()=>setPlanDay("tomorrow")}>明日穿搭</button>
       </div>
       {planDay==="today"&&(pendingKey||sheetOpen||hasDirtyDraft||adoptError)&&<p className="muted-note">请先完成或还原今日修改，再查看明日计划。</p>}
-      {planDay==="tomorrow"?<TomorrowOutfitPreview date={addAuthorityDays(today.date,1)} forecast={today.forecastDays?.find(f=>f.date===addAuthorityDays(today.date,1))} garments={garmentMap} onOpenGarment={onOpenGarment} onToast={onToast} onDisconnected={onDisconnected}/>:<>
+      {planDay==="tomorrow"?<TomorrowOutfitPreview date={addAuthorityDays(today.date,1)} forecast={today.forecastDays?.find(f=>f.date===addAuthorityDays(today.date,1))} garments={garmentMap} refreshGarments={garmentsRefresh} onOpenGarment={onOpenGarment} onToast={onToast} onDisconnected={onDisconnected}/>:<>
       {todayQuery.isError ? (
         <div className="today-refresh-warning" role="status">
           <span>今日数据刷新失败，正在显示上次内容。</span>
@@ -468,11 +470,15 @@ export function TodayView({
                   ) : (
                     <OutfitCollage
                       items={mainCollageItems}
-                      layoutMembers={currentLayoutMembers}
+                      layoutMembers={mainLayoutMembers}
                       variant="main"
                       interactive
                       ariaLabel="今日主推荐单品拼贴，点击单品可查看详情或更换"
-                      onItemClick={(index) => openReplaceSheet(index)}
+                      onItemClick={(index) =>
+                        openReplaceSheet(
+                          JOINT_COLLAGE ? mainCollage.sourceIndices[index] ?? index : index,
+                        )
+                      }
                       onRefreshSignature={garmentsRefresh}
                     />
                   )}
@@ -593,10 +599,17 @@ export function TodayView({
               ) : (
                 <div className="today-backup-grid">
                   {today.backups.map((b) => {
-                    const items = b.itemIds.map((id) => ({
-                      id,
-                      garment: garmentMap.get(id),
-                    }));
+                    const backupCollage = buildOwnedCollageMembers(
+                      b.itemIds,
+                      garmentMap,
+                      b.layoutMembers,
+                    );
+                    const items = JOINT_COLLAGE
+                      ? backupCollage.items
+                      : b.itemIds.map((id) => ({ id, garment: garmentMap.get(id) }));
+                    const layoutMembers = JOINT_COLLAGE
+                      ? backupCollage.layoutMembers
+                      : b.layoutMembers;
                     const names = b.itemIds
                       .map((id) => garmentMap.get(id)?.name ?? '单品')
                       .join('、');
@@ -617,7 +630,7 @@ export function TodayView({
                       >
                         <OutfitCollage
                           items={items}
-                          layoutMembers={b.layoutMembers}
+                          layoutMembers={layoutMembers}
                           variant="compact"
                           interactive={false}
                           onRefreshSignature={garmentsRefresh}

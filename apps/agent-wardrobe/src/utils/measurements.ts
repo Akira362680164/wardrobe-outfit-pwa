@@ -83,7 +83,10 @@ export function measurementFrameScale(item:{category?:string;subcategory?:string
       if(['long_boots','hiking_boots','rain_boots'].includes(sub)&&d.bootShaftHeight!==undefined){actual=d.bootShaftHeight;reference=40;}
       else {actual=d.shoeOutsoleLength;reference=28;}
       break;
-    case 'bags':actual=d.bagHeight;reference=sub==='clutch'?17:['luggage','suitcase','duffel_bag'].includes(sub)?48:['backpack','hiking_backpack','daypack'].includes(sub)?42:30;break;
+    // Bags are sized by the unified resolveBagLayout (size evidence +
+    // same-board px/cm reference + body axis); this generic garment scale
+    // intentionally leaves them unchanged to avoid a second bag policy list.
+    case 'bags':return 1;
     default:return 1; // chain/hat opening length isn't visual height
   }
   if(actual===undefined)return 1;

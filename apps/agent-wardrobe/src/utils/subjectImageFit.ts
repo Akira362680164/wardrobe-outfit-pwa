@@ -1,3 +1,11 @@
+import type { ImageForegroundBox } from '../contract';
+import { estimateBagBodyBoxFromAlpha } from './bagLayout';
+import {
+  ALPHA_MASK_SIZE,
+  createAlphaMaskFromRgba,
+  type AlphaMask,
+} from './collageAlpha';
+
 /** A display-only foreground rectangle in the original raster (right/bottom exclusive). */
 export interface AlphaBounds {
   left: number;
@@ -65,6 +73,76 @@ export function readForegroundBounds(img: HTMLImageElement): AlphaBounds | null 
     }
   } catch {
     return null;
+  }
+}
+
+/**
+ * Estimate the dense bag body box from the already-loaded transparent main
+ * image using row/column alpha occupancy. Low-confidence or unreadable pixels
+ * return undefined so layout falls back to the full foreground silhouette.
+ * No extra request/crossOrigin is triggered.
+ */
+export function readBagBodyBox(img: HTMLImageElement): ImageForegroundBox | undefined {
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  if (!width || !height || width > MAX_SCAN_SIDE || height > MAX_SCAN_SIDE ||
+      width * height > MAX_SCAN_PIXELS) return undefined;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return undefined;
+    try {
+      ctx.drawImage(img, 0, 0);
+      return estimateBagBodyBoxFromAlpha(ctx.getImageData(0, 0, width, height).data, width, height);
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  } catch {
+    return undefined;
+  }
+}
+
+export interface CollageImageAnalysis {
+  mask: AlphaMask;
+  width: number;
+  height: number;
+  bodyBox?: ImageForegroundBox;
+}
+
+/**
+ * One local canvas read per loaded collage image: low-resolution alpha
+ * occupancy mask (all images) and optional dense bag body box. Bounded pixel
+ * scan; unreadable cross-origin images return undefined so callers fall back
+ * to bbox geometry without blocking. Nothing is uploaded or persisted.
+ */
+export function readCollageImageAnalysis(
+  img: HTMLImageElement,
+  options: { includeBodyBox?: boolean } = {},
+): CollageImageAnalysis | undefined {
+  const width = img.naturalWidth;
+  const height = img.naturalHeight;
+  if (!width || !height || width > MAX_SCAN_SIDE || height > MAX_SCAN_SIDE ||
+      width * height > MAX_SCAN_PIXELS) return undefined;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return undefined;
+    try {
+      ctx.drawImage(img, 0, 0);
+      const rgba = ctx.getImageData(0, 0, width, height).data;
+      const mask = createAlphaMaskFromRgba(rgba, width, height, ALPHA_MASK_SIZE);
+      if (!mask) return undefined;
+      const bodyBox = options.includeBodyBox ? estimateBagBodyBoxFromAlpha(rgba, width, height) : undefined;
+      return { mask, width, height, ...(bodyBox ? { bodyBox } : {}) };
+    } finally {
+      canvas.width = canvas.height = 1;
+    }
+  } catch {
+    return undefined;
   }
 }
 

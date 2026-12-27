@@ -7,14 +7,49 @@ import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
 } from 'react';
-import type { Garment, OutfitLayoutMember } from '../contract';
-import { buildCollageLayout, pickPrimaryImage, type CollagePlacement } from '../utils/collageLayout';
+import type { Garment, ImageForegroundBox, ImageRef, OutfitLayoutMember } from '../contract';
+import { buildLegacyCollageLayout as buildCollageLayout, pickPrimaryImage, type CollagePlacement } from '../utils/collageLayout';
+import { readCollageImageAnalysis } from '../utils/subjectImageFit';
+import { alphaMaskFromBox, type AlphaMask } from '../utils/collageAlpha';
 import {
   parseTransformLinear,
   resolveCollageHit,
   type CollageHitLayer,
   type PixelPoint,
 } from '../utils/collageHitTest';
+
+import { JointOutfitCollage, type JointCollageProps } from './JointOutfitCollage';
+import { JOINT_COLLAGE, useCollageAccess } from './CollageScope';
+export { JOINT_COLLAGE };
+export type { JointCollageProps, JointCollageItem } from './JointOutfitCollage';
+
+export function OutfitCollage(props: JointCollageProps) {
+  const access = useCollageAccess();
+  if (access.state === 'pending') {
+    const variant = props.variant ?? 'main';
+    const placeholder = (
+      <div className={'outfit-collage outfit-collage--' + variant}
+        aria-busy="true" data-state="pending" aria-label="正在准备拼贴" />
+    );
+    // Reserve the control row before permission resolves. The placeholder
+    // intentionally has no members, images, account data or click handlers.
+    if (!JOINT_COLLAGE || !props.interactive) return placeholder;
+    return (
+      <div className={'outfit-collage-joint outfit-collage-joint--' + variant}
+        data-state="pending" role="group" aria-busy="true" aria-label="正在准备拼贴">
+        <div className="outfit-collage-joint__boards">{placeholder}</div>
+      </div>
+    );
+  }
+  const restricted = props.restricted || access.state !== 'allowed';
+  // A layout rollback must never roll back the read-scope boundary.
+  if (!JOINT_COLLAGE && !restricted) {
+    return <LegacyOutfitCollage key={access.scope} {...props} items={[...props.items]} />;
+  }
+  return <JointOutfitCollage key={restricted ? 'restricted' : access.scope}
+    {...props} items={restricted ? [] : props.items}
+    restricted={restricted} scope={access.scope} />;
+}
 
 export interface OutfitCollageItem {
   id: string;
@@ -68,26 +103,70 @@ function shortLabel(name: string, maxChars: number): string {
   return clean.length > maxChars ? `${clean.slice(0, maxChars)}…` : clean;
 }
 
+function analysisCacheKey(itemKey: string, garment: Garment | undefined, image: ImageRef | null | undefined): string {
+  const src = image ? image.thumbUrl || image.originalUrl : '';
+  return `${itemKey}|${image?.assetId ?? ''}|${src}|${image?.expiresAt ?? ''}|${garment?.revision ?? ''}|${garment?.updatedAt ?? ''}`;
+}
+
 function CollageMedia({
   garment,
   itemKey,
+  analysisKey,
+  analysisSrc,
+  fallbackBox,
+  includeBodyBox,
   onRefreshSignature,
   onMissingChange,
+  onAnalysis,
 }: {
   garment?: Garment;
   itemKey: string;
+  analysisKey: string;
+  analysisSrc: string;
+  fallbackBox?: ImageForegroundBox;
+  includeBodyBox?: boolean;
   onRefreshSignature?: () => unknown;
   onMissingChange: (key: string, missing: boolean) => void;
+  onAnalysis?: (key: string, src: string, analysis: { mask: AlphaMask; width?: number; height?: number; bodyBox?: ImageForegroundBox }) => void;
 }) {
   const name = garment?.name ?? '单品';
   const image = pickPrimaryImage(garment?.images);
   const src = image ? image.thumbUrl || image.originalUrl : '';
   const [failed, setFailed] = useState(false);
   const retriedRef = useRef<string | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+  const analyzedRef = useRef<string>('');
+  const analyzeBodyBox = Boolean(includeBodyBox && image?.foregroundBox);
 
   useEffect(() => {
     setFailed(false);
   }, [src]);
+
+  const runAnalysis = useCallback((img: HTMLImageElement) => {
+    if (!onAnalysis || analyzedRef.current === analysisKey) return;
+    analyzedRef.current = analysisKey;
+    const analysis = readCollageImageAnalysis(img, { includeBodyBox: analyzeBodyBox });
+    if (analysis) {
+      onAnalysis(analysisKey, analysisSrc, {
+        mask: analysis.mask,
+        width: analysis.width,
+        height: analysis.height,
+        ...(analysis.bodyBox ? { bodyBox: analysis.bodyBox } : {}),
+      });
+    } else {
+      onAnalysis(analysisKey, analysisSrc, {
+        mask: alphaMaskFromBox(fallbackBox),
+        ...(img.naturalWidth ? { width: img.naturalWidth } : {}),
+        ...(img.naturalHeight ? { height: img.naturalHeight } : {}),
+      });
+    }
+  }, [analysisKey, analysisSrc, fallbackBox, analyzeBodyBox, onAnalysis]);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !img.complete || !img.naturalWidth || !img.naturalHeight || failed) return;
+    runAnalysis(img);
+  }, [analysisKey, analysisSrc, failed, runAnalysis]);
 
   const missing = !src || failed;
 
@@ -99,6 +178,8 @@ function CollageMedia({
 
   return (
     <img
+      key={analysisKey}
+      ref={imgRef}
       className="outfit-collage__image"
       src={src}
       alt={name}
@@ -114,11 +195,14 @@ function CollageMedia({
         }
         setFailed(true);
       }}
+      onLoad={(event) => {
+        runAnalysis(event.currentTarget);
+      }}
     />
   );
 }
 
-export function OutfitCollage({
+function LegacyOutfitCollage({
   items,
   layoutMembers,
   variant = 'main',
@@ -137,32 +221,56 @@ export function OutfitCollage({
 }) {
   const boardRef = useRef<HTMLDivElement | null>(null);
   const [failedMap, setFailedMap] = useState<Record<string, boolean>>({});
+  const [analysisMap, setAnalysisMap] = useState<Record<string, {
+    src: string;
+    mask: AlphaMask;
+    width?: number;
+    height?: number;
+    bodyBox?: ImageForegroundBox;
+  } | undefined>>({});
   const handleMissingChange = useCallback((key: string, missing: boolean) => {
     setFailedMap((prev) => (Boolean(prev[key]) === missing ? prev : { ...prev, [key]: missing }));
+  }, []);
+  const handleAnalysis = useCallback((key: string, src: string, analysis: { mask: AlphaMask; width?: number; height?: number; bodyBox?: ImageForegroundBox }) => {
+    setAnalysisMap((prev) => {
+      const existing = prev[key];
+      if (existing && existing.src === src && existing.mask === analysis.mask) return prev;
+      return { ...prev, [key]: { ...analysis, src } };
+    });
   }, []);
 
   const placements = useMemo(() => {
     const memberById = new Map<string, OutfitLayoutMember>();
     for (const member of layoutMembers ?? []) memberById.set(member.garmentId, member);
     return buildCollageLayout(
-      items.map((item) => {
+      items.map((item, index) => {
         const meta = memberById.get(item.id);
         const primary = pickPrimaryImage(item.garment?.images);
+        const itemKey = `${item.id}-${index}`;
+        const src = primary ? primary.thumbUrl || primary.originalUrl : '';
+        const analysis = analysisMap[analysisCacheKey(itemKey, item.garment, primary)];
+        const hasImage = Boolean(src) && !failedMap[itemKey];
         return {
           id: item.id,
           category: item.garment?.category,
           subcategory: item.garment?.subcategory,
           name: item.garment?.name,
+          notes: item.garment?.notes,
           measurements: item.garment?.measurements,
           warmth: item.garment?.warmth,
           layerRole: meta?.layerRole,
           layerOrder: meta?.layerOrder,
           bodyZone: meta?.bodyZone,
           foregroundBox: primary?.foregroundBox,
+          bodyBox: item.garment?.category === 'bags' && primary?.foregroundBox ? analysis?.bodyBox : undefined,
+          imageWidth: primary?.width ?? analysis?.width,
+          imageHeight: primary?.height ?? analysis?.height,
+          hasImage,
+          alphaMask: hasImage ? analysis?.mask : undefined,
         };
       }),
     );
-  }, [items, layoutMembers]);
+  }, [items, layoutMembers, analysisMap, failedMap]);
 
   if (items.length === 0) return null;
 
@@ -285,6 +393,9 @@ export function OutfitCollage({
         const placement = placements[index];
         if (!placement) return null;
         const style = placementStyle(placement);
+        const primary = pickPrimaryImage(item.garment?.images);
+        const analysisSrc = primary ? primary.thumbUrl || primary.originalUrl : '';
+        const analysisKey = analysisCacheKey(itemKey, item.garment, primary);
 
         if (interactive) {
           return (
@@ -302,8 +413,13 @@ export function OutfitCollage({
               <CollageMedia
                 garment={item.garment}
                 itemKey={itemKey}
+                analysisKey={analysisKey}
+                analysisSrc={analysisSrc}
+                fallbackBox={primary?.foregroundBox}
+                includeBodyBox={item.garment?.category === 'bags'}
                 onRefreshSignature={onRefreshSignature}
                 onMissingChange={handleMissingChange}
+                onAnalysis={handleAnalysis}
               />
               <span className="outfit-collage__hit" aria-hidden="true" />
             </button>
@@ -315,14 +431,20 @@ export function OutfitCollage({
             key={itemKey}
             className="outfit-collage__item"
             style={style}
+            data-collage-index={index}
             data-emphasis={placement.emphasis}
             data-role={placement.role}
           >
             <CollageMedia
               garment={item.garment}
               itemKey={itemKey}
+              analysisKey={analysisKey}
+              analysisSrc={analysisSrc}
+              fallbackBox={primary?.foregroundBox}
+              includeBodyBox={item.garment?.category === 'bags'}
               onRefreshSignature={onRefreshSignature}
               onMissingChange={handleMissingChange}
+              onAnalysis={handleAnalysis}
             />
           </div>
         );

@@ -1,8 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
 import worker from '../dist/server/index.js';
 
+// Use the bundled metadata when running from an extracted release.
+const metadata = new URL(existsSync(new URL('../release-version.json', import.meta.url)) ? '../' : '../../../', import.meta.url);
 const SITE = 'https://wardora-dot.example.test';
 const API = 'https://api.example.test';
 const fixtureToken = 'wdr_personal_' + 'z'.repeat(43);
@@ -48,7 +51,7 @@ async function assertNoLeak(res) {
 }
 
 test('catalog discovery matches exported schemas and fails closed without secrets/origin', async () => {
-  const exported = JSON.parse(await readFile('../../docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json', 'utf8'));
+  const exported = JSON.parse(await readFile(new URL('docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json', metadata), 'utf8'));
   assert.equal(exported.length, 46);
   const t = await worker.fetch(make('/mcp', { body: rpc('tools/list'), identity: null, origin: null }), {});
   const list = (await t.json()).result.tools;
@@ -61,7 +64,7 @@ test('catalog discovery matches exported schemas and fails closed without secret
   const verRes = await worker.fetch(make('/api/worker-version', { method: 'GET', identity: null, origin: null }), env);
   assert.equal(verRes.status, 200);
   const ver = await verRes.json();
-  const expectedVersion = JSON.parse(await readFile('../../release-version.json', 'utf8')).releaseVersion;
+  const expectedVersion = JSON.parse(await readFile(new URL('release-version.json', metadata), 'utf8')).releaseVersion;
   assert.equal(ver.releaseVersion, expectedVersion);
   assert.equal(ver.toolCount, 46);
 });

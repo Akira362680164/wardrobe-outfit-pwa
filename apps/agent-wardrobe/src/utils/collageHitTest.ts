@@ -191,3 +191,49 @@ export function resolveCollageHit<T extends CollageHitLayer>(
   }
   return findCenterFallbackHit(pointer, layers);
 }
+
+/**
+ * Strict alpha hit test for the joint collage. Uses the per-frame CSS inverse
+ * matrix and contain mapping, checks layers from highest z-index down (DOM
+ * paint order breaks equal z ties) and accepts only pixels with alpha > 8.
+ * Transparent holes pass through to lower layers; blank areas miss with no
+ * center fallback. When a covering front layer's pixels are unreadable the
+ * search stops with no hit so the click can never leak to a layer behind it.
+ */
+export function resolveStrictCollageHit<T extends CollageHitLayer>(
+  pointer: Point,
+  layers: readonly T[],
+  alphaAt: (layer: T, source: PixelPoint) => number | null,
+): CollageHitResult | null {
+  if (!Number.isFinite(pointer.x) || !Number.isFinite(pointer.y)) return null;
+  for (const layer of sortLayersDesc([...layers])) {
+    if (!layer.hasImage) continue;
+    const inverse = invertLinearMatrix(layer.matrix);
+    if (!inverse) continue;
+    const local = pointerToLocalDelta(pointer, layer.center, inverse);
+    if (!Number.isFinite(local.x) || !Number.isFinite(local.y)) continue;
+    const source = sourcePixelForContain(
+      local.x,
+      local.y,
+      layer.boxWidth,
+      layer.boxHeight,
+      layer.naturalWidth,
+      layer.naturalHeight,
+    );
+    if (!source) continue;
+    let alpha: number | null;
+    try {
+      alpha = alphaAt(layer, source);
+    } catch {
+      alpha = null;
+    }
+    if (alpha === null || !Number.isFinite(alpha)) {
+      // Front layer covers this point but its pixels cannot be verified: no hit.
+      return null;
+    }
+    if (alpha > ALPHA_HIT_THRESHOLD) {
+      return { index: layer.index, via: 'pixel' };
+    }
+  }
+  return null;
+}

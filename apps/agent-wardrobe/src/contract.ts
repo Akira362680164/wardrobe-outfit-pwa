@@ -163,6 +163,11 @@ export interface ImageRef {
   originalUrl: string;
   expiresAt: string;
   isPrimary: boolean;
+  /** Pixel dimensions of the exact `thumbUrl` variant (when known). */
+  width?: number;
+  height?: number;
+  /** Which stored variant `thumbUrl` points to. */
+  thumbVariant?: 'original' | 'thumbnail';
   provenance?: ImageProvenance;
   foregroundBox?: ImageForegroundBox;
 }

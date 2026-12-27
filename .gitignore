@@ -46,6 +46,7 @@ deploy/backups/
 
 # review artifacts (visual QA, intake AI fixtures) — local only
 review-artifacts/
+/artifacts/collage-visual-*/
 
 # diagnostic downloads — local agent CLI only
 .diagnostics/

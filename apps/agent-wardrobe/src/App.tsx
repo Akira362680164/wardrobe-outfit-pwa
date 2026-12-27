@@ -7,6 +7,7 @@ import { GarmentReviewSheet } from './components/GarmentReviewSheet';
 import { GarmentDetailSheet, WardrobeView } from './components/WardrobeView';
 import { OutfitsView, type OutfitSubTab } from './components/OutfitsView';
 import { WishlistView } from './components/WishlistView';
+import { CollageScope, clearCollageSession } from './components/CollageScope';
 import { SettingsSheet } from './components/SettingsSheet';
 import {
   AppHeader,
@@ -58,9 +59,28 @@ export function App() {
     setToasts((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
+  const [connectionEpoch, setConnectionEpoch] = useState(0);
   const handleDisconnected = useCallback(() => {
+    clearCollageSession();
+    setReviewTarget(null);
+    setSelectedGarmentId(null);
+    // A reconnect must not paint data from the previous session first.
+    qc.removeQueries({ type: 'all' });
     setDisconnected(true);
-  }, []);
+  }, [qc]);
+
+  const handleConnected = useCallback(() => {
+    clearCollageSession();
+    setReviewTarget(null);
+    setSelectedGarmentId(null);
+    // Discard stale per-page snapshots, including inactive account A
+    // queries. Keep the connection result the settings form just obtained.
+    qc.removeQueries({ predicate: q => q.queryKey[0] !== 'connection' });
+    setOutfitSubTab(undefined);
+    setPendingTripSlug(null);
+    setConnectionEpoch(n => n + 1);
+    setDisconnected(false);
+  }, [qc]);
 
   const { syncVersion, lastSyncedAt, recordVersion } = useSyncPoller(
     !disconnected,
@@ -95,7 +115,7 @@ export function App() {
               className="btn btn-primary"
               onClick={() => {
                 if (APP_DATA_MODE === 'dot') {
-                  setDisconnected(false);
+                  handleConnected();
                   void invalidateAllWardrobeQueries(qc);
                 } else {
                   setSettingsOpen(true);
@@ -112,7 +132,7 @@ export function App() {
           onClose={() => setSettingsOpen(false)}
           syncVersion={syncVersion}
           lastSyncedAt={lastSyncedAt}
-          onConnected={() => setDisconnected(false)}
+          onConnected={handleConnected}
           onToast={pushToast}
         />
       </div>
@@ -138,47 +158,49 @@ export function App() {
         />
       )}
 
-      <main className="app-main">
-        {activeTab === 'today' ? (
-          <TodayView
-            onOpenGarment={setSelectedGarmentId}
-            onOpenPacking={handleOpenPacking}
-            onToast={pushToast}
-            onRecordVersion={recordVersion}
-            onDisconnected={handleDisconnected}
-          />
-        ) : null}
+      <CollageScope key={connectionEpoch}>
+        <main className="app-main">
+          {activeTab === 'today' ? (
+            <TodayView
+              onOpenGarment={setSelectedGarmentId}
+              onOpenPacking={handleOpenPacking}
+              onToast={pushToast}
+              onRecordVersion={recordVersion}
+              onDisconnected={handleDisconnected}
+            />
+          ) : null}
 
-        {activeTab === 'wardrobe' ? (
-          <WardrobeView
-            onReview={openReview}
-            onOpenGarment={setSelectedGarmentId}
-            onToast={pushToast}
-            onDisconnected={handleDisconnected}
-          />
-        ) : null}
+          {activeTab === 'wardrobe' ? (
+            <WardrobeView
+              onReview={openReview}
+              onOpenGarment={setSelectedGarmentId}
+              onToast={pushToast}
+              onDisconnected={handleDisconnected}
+            />
+          ) : null}
 
-        {activeTab === 'outfits' ? (
-          <OutfitsView
-            initialSubTab={outfitSubTab}
-            initialTripSlug={pendingTripSlug}
-            onClearInitialTrip={() => setPendingTripSlug(null)}
-            onOpenGarment={setSelectedGarmentId}
-            onToast={pushToast}
-            onRecordVersion={recordVersion}
-            onDisconnected={handleDisconnected}
-          />
-        ) : null}
+          {activeTab === 'outfits' ? (
+            <OutfitsView
+              initialSubTab={outfitSubTab}
+              initialTripSlug={pendingTripSlug}
+              onClearInitialTrip={() => setPendingTripSlug(null)}
+              onOpenGarment={setSelectedGarmentId}
+              onToast={pushToast}
+              onRecordVersion={recordVersion}
+              onDisconnected={handleDisconnected}
+            />
+          ) : null}
 
-        {activeTab === 'wishlist' ? (
-          <WishlistView
-            onOpenGarment={setSelectedGarmentId}
-            onToast={pushToast}
-            onRecordVersion={recordVersion}
-            onDisconnected={handleDisconnected}
-          />
-        ) : null}
-      </main>
+          {activeTab === 'wishlist' ? (
+            <WishlistView
+              onOpenGarment={setSelectedGarmentId}
+              onToast={pushToast}
+              onRecordVersion={recordVersion}
+              onDisconnected={handleDisconnected}
+            />
+          ) : null}
+        </main>
+      </CollageScope>
 
       <BottomNav
         active={activeTab}
@@ -208,7 +230,7 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         syncVersion={syncVersion}
         lastSyncedAt={lastSyncedAt}
-        onConnected={() => setDisconnected(false)}
+        onConnected={handleConnected}
         onToast={pushToast}
       />
     </div>

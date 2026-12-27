@@ -195,6 +195,7 @@ function main() {
       `- 必先确认云端 \`getConnectionStatus()\` / \`/api/version\` 的 \`releaseVersion >= ${config.minBackendVersion}\`。\n` +
       `- 保全既有 Space ID、个人独立 Token、投影缓存与 \`outbox\`（全部 \`pending\`/\`conflict\`/\`failed\`）。\n` +
       `- 用 \`frontend-dist/\` 原位替换 Space 前端；用 \`skills/wardora/\` 替代旧 \`muse-wardrobe-intake\`；刷新连接器至 ${fullSchemas.length} 工具。\n` +
+      `- 保留全部静态资源（含拼贴计算脚本），先放置新资源再切换入口。保留一份可回退的上一版前端，核对主推、备选、换件、透明图和设置页版本。\n` +
       `- 仅升级 Skill 的账号（即使已有 Space）只需安装 \`skills/wardora/\`（或独立的 \`wardora-skill-${ver}.zip\`）并刷新自己的工具目录，不必覆盖现有 Space 前端或重新授权。\n- 如图片待同步，先核对现有宿主路径、缓存与真实页面；参照 \`host-reference/image-paths/\`，不是实际宿主源码，禁止盲目覆盖。\n`,
   );
   sanitizeScanDir(museStage);
@@ -205,6 +206,9 @@ function main() {
   const dotStage = join(stageRoot, "dot");
   mkdirSync(join(dotStage, ".openai"), { recursive: true });
   mkdirSync(join(dotStage, "scripts"), { recursive: true });
+  // The released Worker test must run without a source checkout.
+  mkdirSync(join(dotStage, "docs"), { recursive: true });
+  cpSync(join(ROOT, "docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json"), join(dotStage, "docs/MUSE_WARDROBE_NATIVE_FULL_TOOL_SCHEMAS.json"));
   mkdirSync(join(dotStage, "worker"), { recursive: true });
   mkdirSync(join(dotStage, "tests"), { recursive: true });
   for (const f of ["package.json", ".env.example", "README.md"]) {
@@ -222,7 +226,9 @@ function main() {
       `- 权威来源：https://github.com/${config.repo}/releases/tag/${ver}\n` +
       `- 必先确认云端 \`/api/version\` 的 \`releaseVersion >= ${config.minBackendVersion}\`。\n` +
       `- 保留既有私有 Site ID、真实 \`.openai/hosting.json\`、域名、插件绑定与全部 Secrets；严禁覆盖真实 \`hosting.json\`。\n` +
-      `- 替换 \`dist/client/\`、\`dist/server/\`（含 ${fullSchemas.length} 工具与 \`/api/worker-version\`）及源码，运行 \`node --test tests/worker.test.mjs\` 后原位热更新。\n`,
+      `- 在独立解压根目录运行 \`node --test tests/worker.test.mjs\`，直接验证预构建包。重新构建脚本只在完整源码仓库使用。\n` +
+      `- 备份旧版本后成套替换 \`dist/client/\`（含全部 assets）及 \`dist/server/\`。同步 \`worker/index.js\` 源模板，运行入口为预构建的 \`dist/server/index.js\`。仅按需同步测试和包元数据。禁止整包覆盖现有项目或复制配置占位文件。\n` +
+      `- 核对 \`/api/worker-version\`、设置页、${fullSchemas.length} 项工具、图片与换件。异常时一起恢复上版 client 和 server。\n`,
   );
   sanitizeScanDir(dotStage, true);
   const dotFile = `wardora-dot-bundle-${ver}.zip`;
@@ -281,6 +287,11 @@ function main() {
       `- **MCP Tools**: \`${fullSchemas.length}\` (UI: \`${uiSchemas.length}\`)\n` +
       `- **Min Backend Version**: \`${config.minBackendVersion}\`\n` +
       `- **DB Migration Required**: \`false\` (latest: \`${manifest.latestMigration}\`)\n\n` +
+      (ver === "v2.5.0" ?
+        `## 本次更新\n\n` +
+        `- 今日与明日穿搭、套装、计划和种草预览共用拼贴布局。增减衣层时，衣裤、鞋包和配饰按同一倍率变化，再按可见轮廓衔接。\n` +
+        `- 改进长件、裙裤、小包和背包的叠放，按可见区域选择单品。图片迟到、不可用或无权限时保留明确状态。\n` +
+        `- 已满足最低后端版本时可单独更新前端。无需迁移或更换授权。先校验清单与 SHA-256，再按包内指南原位更新。保留全部 assets、现有宿主和本地配置。\n\n` : "") +
       `## Release Assets\n` +
       `| Asset | Consumer |\n| --- | --- |\n` +
       `| \`release-manifest.json\` | 全部端唯一版本清单索引 |\n` +

@@ -25,7 +25,14 @@ import { copyText, formatShortDate, makeMutationId } from '../utils/helpers';
 import { readClosetPages } from '../utils/closetCounts';
 import { diffDraftFields } from '../utils/revisionConflict';
 import { COMMON_PROMPTS, buildWishlistOutfitImagePrompt } from '../utils/prompts';
+import {
+  buildWishlistOutfitPreview,
+  resolveWishlistPreviewTarget,
+  type WishlistOutfitPreview,
+} from '../utils/collageMembers';
 import { AttributeEditor } from './AttributeEditor';
+import { JOINT_COLLAGE, OutfitCollage } from './OutfitCollage';
+import { useCollageAccess } from './CollageScope';
 import {
   ArrowLeft,
   Edit3,
@@ -85,6 +92,7 @@ export function WishlistView({
   const [confirmBuy, setConfirmBuy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const saveMutRef = useRef<{ sig: string; id: string } | null>(null);
+  const productMediaRef = useRef<HTMLDivElement | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['wishlist', statusTab, verdictFilter],
@@ -127,6 +135,15 @@ export function WishlistView({
     return map;
   }, [garmentsQuery.data]);
 
+  const collageAccess = useCollageAccess();
+  const suggestedPreviews = useMemo<WishlistOutfitPreview[]>(() => {
+    const current = detailQuery.data;
+    if (!JOINT_COLLAGE || !current?.assessment || collageAccess.state !== 'allowed') return [];
+    return current.assessment.suggestedOutfits.map((so) =>
+      buildWishlistOutfitPreview(current, so, garmentMap),
+    );
+  }, [detailQuery.data, garmentMap, collageAccess.state]);
+
   useEffect(() => {
     setEditing(false);
     setBaseRevision(null);
@@ -138,6 +155,16 @@ export function WishlistView({
   }, [selectedId]);
 
   const item = detailQuery.data;
+
+  const focusProductMedia = () => {
+    const target = productMediaRef.current;
+    if (!target) return;
+    if (typeof target.focus === 'function') target.focus();
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'nearest', behavior:
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    }
+  };
 
   const enterEdit = () => {
     if (!item) return;
@@ -498,7 +525,17 @@ export function WishlistView({
           </div>
         ) : item ? (
           <div className="detail-split">
-            <div className="detail-split-media carousel-stage">
+            <div
+              className={
+                JOINT_COLLAGE
+                  ? 'detail-split-media carousel-stage wishlist-product-stage'
+                  : 'detail-split-media carousel-stage'
+              }
+              ref={JOINT_COLLAGE ? productMediaRef : undefined}
+              tabIndex={JOINT_COLLAGE ? -1 : undefined}
+              role={JOINT_COLLAGE ? 'group' : undefined}
+              aria-label={JOINT_COLLAGE ? `${item.name} 商品展示区域` : undefined}
+            >
               <SmartImage image={getPrimaryImage(item.images)} alt={item.name} variant="original">
                 <span className={`media-corner-badge ${verdictCornerClass(item.assessment?.verdict)}`}>
                   {VERDICT_LABELS[item.assessment?.verdict ?? 'unknown']}
@@ -578,11 +615,60 @@ export function WishlistView({
                 {item.assessment.suggestedOutfits.length > 0 ? (
                   <div className="stack-sm">
                     <span style={{ fontSize: 13, fontWeight: 600 }}>推荐搭配方案</span>
-                    {item.assessment.suggestedOutfits.map((so) => {
+                    {item.assessment.suggestedOutfits.map((so, index) => {
                       const previewPrompt=item.status!=='purchased'&&item.status!=='archived'?buildWishlistOutfitImagePrompt(item,so,garmentMap):null;
-                      return <div key={so.title} className="card-compact" style={{ background: 'var(--color-mist)' }}>
+                      const preview = suggestedPreviews[index];
+                      return <div key={`${so.title}-${index}`} className="card-compact" style={{ background: 'var(--color-mist)' }}>
                         <div style={{ fontSize: 13, fontWeight: 600 }}>{so.title}</div>
                         <div className="muted-note" style={{ marginBottom: 8 }}>{so.reason}</div>
+                        {JOINT_COLLAGE && preview && preview.items.length > 0 ? (
+                          <div
+                            className="wishlist-collage-preview"
+                            data-preview-mode={preview.mode}
+                            role="group"
+                            aria-label={`推荐搭配预览：${so.title}，${preview.label}`}
+                            aria-describedby={`wishlist-collage-hint-${index}`}
+                          >
+                            <div className="wishlist-collage-preview__head">
+                              <span className="wishlist-collage-preview__label">{preview.label}</span>
+                              <span className="wishlist-collage-preview__scope">{preview.scopeNote}</span>
+                            </div>
+                            <OutfitCollage
+                              items={preview.items}
+                              layoutMembers={preview.layoutMembers}
+                              variant="main"
+                              interactive
+                              ariaLabel={`${so.title} ${preview.label}：${
+                                preview.mode === 'simulated'
+                                  ? '点击自有单品查看衣物，点击未购候选回到当前商品展示区域'
+                                  : '点击查看已核对的自有单品'
+                              }`}
+                              onItemClick={(layerIndex) => {
+                                const target = resolveWishlistPreviewTarget(preview, layerIndex);
+                                if (!target) return;
+                                if (target.kind === 'candidate') focusProductMedia();
+                                else onOpenGarment(target.garmentId);
+                              }}
+                              onRefreshSignature={() => {
+                                void garmentsQuery.refetch({ cancelRefetch: false });
+                                if (preview.candidateIndex !== null) void detailQuery.refetch({ cancelRefetch: false });
+                              }}
+                            />
+                            {preview.candidateMissingImage ? (
+                              <p className="wishlist-collage-preview__missing" role="status">
+                                未购候选暂无可用图片。
+                              </p>
+                            ) : null}
+                            <p
+                              className="wishlist-collage-preview__hint"
+                              id={`wishlist-collage-hint-${index}`}
+                            >
+                              {preview.mode === 'simulated'
+                                ? '点自有单品看详情，点候选回到商品。'
+                                : '点单品查看详情。'}
+                            </p>
+                          </div>
+                        ) : null}
                         <div className="combo-thumbs four">
                           {so.itemIds.map((gid) => {
                             const g = garmentMap.get(gid);

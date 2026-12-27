@@ -4,12 +4,13 @@ import {dataSource} from '../data';
 import {buildPlanOutfitImagePrompt} from '../utils/prompts';
 import {buildTomorrowPlanPrompt} from '../utils/weatherForecast';
 import {copyText} from '../utils/helpers';
-import {OutfitCollage} from './OutfitCollage';
+import {JOINT_COLLAGE,OutfitCollage} from './OutfitCollage';
+import {buildOwnedCollageMembers} from '../utils/collageMembers';
 import {EmptyState,ErrorBlock} from './UiPrimitives';
 import {Sparkles} from './Icons';
 
-type Props={date:string;forecast?:WeatherForecast|null;garments:ReadonlyMap<string,Garment>;onOpenGarment:(id:string)=>void;onToast:(text:string,kind?:'info'|'success'|'warn'|'error')=>void;onDisconnected:()=>void};
-export function TomorrowOutfitPreview({date,forecast,garments,onOpenGarment,onToast,onDisconnected}:Props){
+type Props={date:string;forecast?:WeatherForecast|null;garments:ReadonlyMap<string,Garment>;refreshGarments?:()=>unknown;onOpenGarment:(id:string)=>void;onToast:(text:string,kind?:'info'|'success'|'warn'|'error')=>void;onDisconnected:()=>void};
+export function TomorrowOutfitPreview({date,forecast,garments,refreshGarments,onOpenGarment,onToast,onDisconnected}:Props){
  const query=useQuery({queryKey:['today',date],enabled:!!date,refetchInterval:60_000,refetchOnWindowFocus:true,queryFn:async()=>{
    try{const dto=await dataSource.getToday({date});if(dto.date!==date)throw new Error('未读到指定日期的计划');return dto;}
    catch(e){if(e instanceof ActionError&&e.code==='not_connected')onDisconnected();throw e;}
@@ -23,14 +24,16 @@ export function TomorrowOutfitPreview({date,forecast,garments,onOpenGarment,onTo
  const prompt=buildTomorrowPlanPrompt(date,exactForecast);
  const copy=async(text:string,successMsg='已复制明日穿搭指令')=>{const ok=await copyText(text);onToast(ok?successMsg:'复制失败，请重试',ok?'success':'warn');};
  function planCard(p:PlanEntry,main:boolean){
-   const items=p.itemIds.map(id=>({id,garment:garments.get(id)}));
+   const collage=buildOwnedCollageMembers(p.itemIds,garments,p.layoutMembers);
+   const items=JOINT_COLLAGE?collage.items:p.itemIds.map(id=>({id,garment:garments.get(id)}));
+   const layoutMembers=JOINT_COLLAGE?collage.layoutMembers:p.layoutMembers;
    const imagePrompt=buildPlanOutfitImagePrompt(p,garments);
    return <section key={p.id} className={main?'today-main-card':'today-backup-card tomorrow-backup-card'} aria-label={main?'明日主推荐':'明日备选：'+p.title}>
       <h2 className={main?'today-main-title':'today-backup-title'}>{p.title}</h2>
       {p.status==='worn'&&<span className="badge badge-success">已记录穿着</span>}
       {p.scene&&<div className="today-main-scene">{p.scene}</div>}
       {p.notes&&<p className="today-main-reason">{p.notes}</p>}
-      {!!items.length&&<OutfitCollage items={items} layoutMembers={p.layoutMembers} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} onRefreshSignature={()=>void query.refetch()} ariaLabel={p.title+'单品拼贴'}/>}
+      {!!items.length&&<OutfitCollage items={items} layoutMembers={layoutMembers} variant={main?'main':'compact'} interactive onItemClick={index=>{const item=items[index];if(item)onOpenGarment(item.id);}} onRefreshSignature={JOINT_COLLAGE && refreshGarments ? refreshGarments : ()=>void query.refetch()} ariaLabel={p.title+'单品拼贴'}/>}
       {imagePrompt&&<button type="button" className="tap-link" aria-label={'复制穿搭生图指令：'+p.title} onClick={()=>void copy(imagePrompt,'穿搭生图指令已复制，回 AI 对话粘贴即可')}>复制穿搭生图指令</button>}
    </section>;
  }

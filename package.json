@@ -104,6 +104,7 @@
     "test:browser:home-feed-p12": "node scripts/test-home-feed-p11-browser.mjs",
     "test:browser:home-feed-p13": "node scripts/test-home-feed-p13-browser.mjs",
     "test:browser:home-feed-p14": "node scripts/test-home-feed-p14-visual.mjs",
+    "test:visual:collage": "node scripts/capture-collage-visual.mjs",
     "test:browser:home-feed-p5": "node scripts/test-home-feed-p5-browser.mjs",
     "test:browser:home-feed-p5-rollback": "node scripts/test-home-feed-p5-rollback-browser.mjs",
     "test:android:home-feed-p13": "node scripts/test-home-feed-p13-android.mjs",

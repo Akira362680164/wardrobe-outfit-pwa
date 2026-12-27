@@ -1,6 +1,7 @@
+// C4 compatibility suite. The joint-scale contract has separate scene tests.
 import {describe,expect,it} from 'vitest';
 import {measurementFrameScale,measurementRows,usableGarmentMeasurements} from './measurements';
-import {buildCollageLayout} from './collageLayout';
+import {buildLegacyCollageLayout as buildCollageLayout} from './collageLayout';
 const measured=(dimensionsCm:Record<string,number>)=>({source:{kind:'owner_measured'},dimensionsCm});
 const official={sizeLabel:'M',productCode:'SYNTHETIC',source:{kind:'official_garment_chart',url:'https://brand.example.invalid/size'},dimensionsCm:{garmentLength:99,chestCircumference:108,chestFlatWidth:54}};
 describe('actual garment measurements are optional and dimension-specific',()=>{

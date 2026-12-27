@@ -21,7 +21,9 @@ import {
 import { buildOutfitImagePrompt, buildPlanForDatePrompt } from '../utils/prompts';
 import { readClosetPages } from '../utils/closetCounts';
 import { diffOutfitFields } from '../utils/revisionConflict';
+import { buildOwnedCollageMembers } from '../utils/collageMembers';
 import { SavedOutfitFlatLay } from './SavedOutfitFlatLay';
+import { JOINT_COLLAGE, OutfitCollage } from './OutfitCollage';
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -337,6 +339,11 @@ export function OutfitsView({
   const selectedDayPlans = selectedDate ? plansByDate.get(selectedDate) ?? [] : [];
   const selectedPrimary = selectedDayPlans.find((p) => p.role === 'primary') ?? null;
   const selectedBackups = selectedDayPlans.filter((p) => p.role === 'backup');
+  const selectedPrimaryCollage = buildOwnedCollageMembers(
+    selectedPrimary?.itemIds ?? [],
+    garmentMap,
+    selectedPrimary?.layoutMembers,
+  );
 
   const handleTogglePacking = async (list: PackingList, item: PackingListItem) => {
     setPendingKey(`pk-${item.id}`);
@@ -444,8 +451,8 @@ export function OutfitsView({
                     <h2 className="saved-outfit-title">{o.name}</h2>
                     <ChevronRight size={16} aria-hidden="true" className="saved-outfit-chevron" />
                   </div>
-                  <SavedOutfitFlatLay itemIds={o.itemIds} layoutMembers={o.layoutMembers} garmentMap={garmentMap} resolving={resolvingMembers}
-                    onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />
+                  <SavedOutfitFlatLay itemIds={o.itemIds} layoutMembers={o.layoutMembers} garmentMap={garmentMap} resolving={resolvingMembers} firstBoardOnly
+                    onRefreshSignature={() => { void garmentsQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined); if (missingMemberIds.length) void missingMembersQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined); }} />
                 </button>
               ))}
             </div>
@@ -777,7 +784,7 @@ export function OutfitsView({
                   </SmartImage>
                 </div>
               ) : <SavedOutfitFlatLay itemIds={outfitDetailQuery.data.itemIds} layoutMembers={outfitDetailQuery.data.layoutMembers} garmentMap={garmentMap} resolving={resolvingMembers}
-                onRefreshSignature={() => { void garmentsQuery.refetch(); if (missingMemberIds.length) void missingMembersQuery.refetch(); }} />}
+                onRefreshSignature={() => { void garmentsQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined); if (missingMemberIds.length) void missingMembersQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined); }} />}
               {outfitImagePrompt ? (
                 <button type="button" className="tap-link" style={{ margin: 0, width: '100%', justifyContent: 'center' }}
                   onClick={() => void copyOutfitImagePrompt(outfitImagePrompt)}>
@@ -953,6 +960,21 @@ export function OutfitsView({
                     {selectedPrimary.status === 'worn' ? '已穿' : '主计划'}
                   </span>
                 </div>
+                {JOINT_COLLAGE && selectedPrimaryCollage.items.length > 0 ? (
+                  <div className="plan-detail-collage">
+                    <OutfitCollage
+                      items={selectedPrimaryCollage.items}
+                      layoutMembers={selectedPrimaryCollage.layoutMembers}
+                      variant="main"
+                      interactive={false}
+                      ariaLabel={`${selectedPrimary.title} 单品拼贴`}
+                      onRefreshSignature={() => {
+                        void garmentsQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined);
+                        if (missingMemberIds.length) void missingMembersQuery.refetch(JOINT_COLLAGE ? { cancelRefetch: false } : undefined);
+                      }}
+                    />
+                  </div>
+                ) : null}
                 <div className="combo-thumbs four">
                   {selectedPrimary.itemIds.map((gid) => {
                     const g = garmentMap.get(gid);
