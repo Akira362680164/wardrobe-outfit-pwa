@@ -2,7 +2,8 @@
  * M5b optional local scene-plan schedule.
  *
  * One shared task per canonical key, one outstanding message per lazily created
- * module Worker, and a yielding main-thread fallback. Plain data only: no
+ * Worker (classic IIFE in production builds for opaque-origin sandbox compatibility,
+ * module in Vite dev), and a yielding main-thread fallback. Plain data only: no
  * network, credentials, persistence, logging, or timer-free retry loops.
  */
 import type { LayoutItem } from './collageLayout';
@@ -247,9 +248,14 @@ function ensureWorker(): boolean {
   }
   let created: Worker | null = null;
   try {
-    const instance = new Worker(new URL('./collageSolver.worker.ts', import.meta.url), {
-      type: 'module',
-    });
+    // Vite builds workers as classic IIFE scripts (worker.format: 'iife').
+    // Avoid { type: 'module' } in production so opaque null-origin sandboxes
+    // (e.g. Muse cvm-frame without allow-same-origin) do not reject blob workers.
+    const instance = import.meta.env.DEV
+      ? new Worker(new URL('./collageSolver.worker.ts', import.meta.url), {
+          type: 'module',
+        })
+      : new Worker(new URL('./collageSolver.worker.ts', import.meta.url));
     created = instance;
     const handlerEpoch = epoch;
     instance.onmessage = (event) => {

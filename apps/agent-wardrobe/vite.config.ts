@@ -24,6 +24,9 @@ export default defineConfig(({ mode }) => {
     css: {
       postcss: {},
     },
+    worker: {
+      format: 'iife',
+    },
     build: {
       outDir: `dist/${dataMode}`,
       emptyOutDir: true,

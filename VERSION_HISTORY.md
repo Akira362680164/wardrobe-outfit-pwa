@@ -7,11 +7,12 @@
 - 查看某次提交详情：`git show <commit>`
 - 新记录继续置顶，默认控制在 3–5 条短 bullet；原始测试日志、命令输出和长证据写入专项 evidence 文档或交由 Git 保存。
 
-## 2026-12-30 / v2.5.0+fix / Antigravity — Wardora 种草补图（`updateWishlistItem.patch.image`）与图片刷新容错
+## 2026-12-30 / v2.5.0+fix / Antigravity — Wardora 种草补图（`updateWishlistItem.patch.image`）、图片刷新容错与桌面沙箱拼贴 Worker 修复
 
 - 为 `updateWishlistItem` 增加可选 `patch.image`（支持 JPEG/PNG/WebP ≤8 MiB 原位补图/换图或传 `null` 清图，省略则保留原图；动态校验 `images:read`，纯文字编辑仍不需 `images:read`，拒绝 `ai_generated_outfit` 来源并清理旧图残留 provenance），无需再删掉种草件重建；同步更新 `UI_UPLOAD_ACTIONS`、`wardrobe-host.mjs`、`dot-worker`（12 MiB 上传白名单）、`contract.ts`、46/43 MCP schema JSON 及 `skills/wardora` 文档（工具名总数保持 46 不变，Muse 连接器白名单无需变更）。
 - 在 `apps/agent-wardrobe/src/components/UiPrimitives.tsx` 的 `SmartImage` 补齐单次 `onRefreshSignature()` 解析后的重试恢复（同一 URL 不无限循环），避免缓存补齐后仍停留在「图片待刷新」；不改动视觉布局与样式。
-- 验证：schema 与 skill refs `--check`、`cloud:contracts:typecheck`、`api:typecheck`、`wardrobe-api build`、API 单元 45 文件/385 项、真实隔离 PostgreSQL `agent-ui-actions.postgres.test.ts` 23/23、`wardrobe-host.test.mjs` 12/12、`agent-wardrobe` typecheck 与 31 文件/343 项、`dot-worker` build 与 4/4 全部通过。风险 Medium（服务端写接口与资产绑定扩展，无数据库迁移）；未触发 subagent：用户未通知；生产 API 部署与 Muse Space 同步规则修复待主收口确认。
+- 在 `apps/agent-wardrobe/vite.config.ts` 显式固定 `worker.format = 'iife'`，并将 `src/utils/collageSchedule.ts` 的生产环境 Worker 构造改为 classic `new Worker(url)`（仅 Vite dev 保留 `{ type: 'module' }`），避免桌面 Chrome 在无 `allow-same-origin` 的 opaque `null` 源沙箱（如 Muse `cvm-frame`）中因 `type: "module"` 拦截 IIFE Blob Worker。
+- 验证：schema 与 skill refs `--check`、`cloud:contracts:typecheck`、`api:typecheck`、`wardrobe-api build`、API 单元 45 文件/385 项、真实隔离 PostgreSQL `agent-ui-actions.postgres.test.ts` 23/23、`wardrobe-host.test.mjs` 12/12、`agent-wardrobe` `build:muse`/`build:dot`（确认产物仅生成单一经典 IIFE Worker 且调用处无 `{ type: "module" }`）、typecheck 与 31 文件/343 项、`dot-worker` build 与 4/4 全部通过。风险 Medium（服务端写接口与资产绑定扩展、前端 Worker 构造调整，无数据库迁移）；未触发 subagent：用户未通知；生产 API 部署与 Muse Space 同步/适配层修复待收口确认。
 
 ## 2026-12-25 / Wardora — 私有 Token 生产基线与共享前端归档
 
