@@ -951,6 +951,80 @@ describe("agent UI HTTP contract on real PostgreSQL", () => {
       patch:{productUrl:"https://shop.example.com/p/9"},
     },writeNoImageBearer);
     expect(wEdited.item.productUrl).toBe("https://shop.example.com/p/9");
+    expect(wEdited.item.images).toHaveLength(0);
+
+    // Adding/removing wishlist image without images:read is rejected (403); text-only edit above succeeded.
+    const noImgWishAddRes=await call("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wEdited.item.revision,
+      clientMutationId:mutationId(),
+      patch:{image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"verified_retail",sourceUrl:"https://shop.example.com/p/9",note:"无图权限拒绝"}}},
+    },writeNoImageBearer);
+    expect(noImgWishAddRes.statusCode).toBe(403);
+    const noImgWishClearRes=await call("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wEdited.item.revision,
+      clientMutationId:mutationId(),
+      patch:{image:null},
+    },writeNoImageBearer);
+    expect(noImgWishClearRes.statusCode).toBe(403);
+
+    // Reject ai_generated_outfit provenance on wishlist image update
+    const badWishProvRes=await call("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wEdited.item.revision,
+      clientMutationId:mutationId(),
+      patch:{image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"ai_generated_outfit",note:"不应允许"}}},
+    });
+    expect(badWishProvRes.statusCode).toBe(422);
+
+    // Attach image in-place to an existing imageless wishlist item (same id, no delete+recreate)
+    const wishImgMid=mutationId();
+    const wWithImg=await success("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wEdited.item.revision,
+      clientMutationId:wishImgMid,
+      patch:{price:1979,image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"official_product",sourceUrl:"https://brand.example.com/8en9",note:"种草补图"}}},
+    });
+    expect(wWithImg.item.id).toBe(wCreated.item.id);
+    expect(wWithImg.item.price).toBe(1979);
+    expect(wWithImg.item.images).toHaveLength(1);
+    const firstWishAssetId=wWithImg.item.images[0].assetId;
+    expect(wWithImg.item.images[0].provenance).toMatchObject({kind:"official_product",note:"种草补图"});
+    // Verify image bytes are immediately downloadable via authenticated asset route
+    const wishThumbRes=await app.inject({method:"GET",url:`/api/agent/ui/assets/wishlist/${wCreated.item.id}/${firstWishAssetId}/thumbnail`,headers:{authorization:bearer}});
+    expect(wishThumbRes.statusCode).toBe(200);
+    const wishOrigRes=await app.inject({method:"GET",url:`/api/agent/ui/assets/wishlist/${wCreated.item.id}/${firstWishAssetId}/original`,headers:{authorization:bearer}});
+    expect(wishOrigRes.statusCode).toBe(200);
+    expect(wishOrigRes.rawPayload.equals(photo)).toBe(true);
+    // Idempotent replay with same clientMutationId returns identical item & assetId
+    const wWithImgReplay=await success("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wEdited.item.revision,
+      clientMutationId:wishImgMid,
+      patch:{price:1979,image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"official_product",sourceUrl:"https://brand.example.com/8en9",note:"种草补图"}}},
+    });
+    expect(wWithImgReplay.item.images[0].assetId).toBe(firstWishAssetId);
+
+    // Replace existing wishlist image with a new image and verify provenance updates without leaking old assetId
+    const wReplacedImg=await success("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wWithImg.item.revision,
+      clientMutationId:mutationId(),
+      patch:{image:{mimeType:"image/png",base64:photo.toString("base64"),provenance:{kind:"owner_photo",note:"种草换图"}}},
+    });
+    expect(wReplacedImg.item.images).toHaveLength(1);
+    expect(wReplacedImg.item.images[0].assetId).not.toBe(firstWishAssetId);
+    expect(wReplacedImg.item.images[0].provenance).toMatchObject({kind:"owner_photo",note:"种草换图"});
+
+    // Clear wishlist image with null
+    const wClearedImg=await success("updateWishlistItem",{
+      id:wCreated.item.id,
+      expectedRevision:wReplacedImg.item.revision,
+      clientMutationId:mutationId(),
+      patch:{image:null},
+    });
+    expect(wClearedImg.item.images).toHaveLength(0);
 
     // G5: updateOutfit itemIds/favorite/coverImage + P0-04 worn historical snapshot preservation
     const g1=await seed("garments",{...basic,name:"快照第一件"});

@@ -35,6 +35,7 @@
 ## 三、种草评估与转入（`createWishlistItem` / `updateWishlistItem` / `setWishlistStatus`）
 
 - 用户说“看看值不值得买”时先分析对比，仅明确要求收藏种草时调用 `createWishlistItem`（纯文字创建无需 `images:read`，带图另需 `images:read`）。
+- **种草原位补图/换图/清图**：已有种草件补挂或更换商品图时，直接调用 `updateWishlistItem({ id, expectedRevision, clientMutationId, patch: { image: { mimeType, base64, provenance } } })`（传 `image: null` 清图，省略则保留原图；仅携带 `patch.image` 时需 `images:read`，纯文字更新不需 `images:read`），严禁为补图删除重建种草件。
 - **`assessment`**（`score` 0–100、`verdict`、`summary`、`matchReasons`、`conflictReasons`、`similarOwnedItemIds`、`suggestedOutfits`）必须基于本人真实现有衣物与证据；资料不足标 `unknown`，不伪造匹配。后续重评用 `updateWishlistItem.patch.assessment` + `expectedRevision`。
 - **结合统一档案评估（Phase 2 增强）**：比对衣橱的 `wearProfile`（层搭缺口，例如“已有保暖中层但缺防风外壳”）、稀疏 `styleAffinity` 审美重合度及 `observations`（如同类鞋楦磨脚、某材质易起球避坑），并在 `suggestedOutfits[].layoutMembers` 中填入准确的叠穿层序，让买前试搭生图指令也携带层次。
 - **界面主状态**：常规展示 `interested`（想买）/ `purchased`（已买）/ `rejected`（不考虑）；历史 `archived` 兼容保留不删除、不迁移，常规流程不引导新归档。

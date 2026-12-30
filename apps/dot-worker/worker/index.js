@@ -17,7 +17,7 @@ function canonicalToolName(name) {
 const UI_NAMES = new Set(TOOLS.filter((t) => t.annotations && t.name !== 'getWardrobeImage').map((t) => t.name));
 const API_REQUEST_MAX = 128 * 1024;
 const API_IMAGE_REQUEST_MAX = 12 * 1024 * 1024;
-const API_IMAGE_ACTIONS = new Set(['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem']);
+const API_IMAGE_ACTIONS = new Set(['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem', 'updateWishlistItem']);
 const MCP_REQUEST_MAX = 18 * 1024 * 1024;
 const JSON_RESPONSE_MAX = 10 * 1024 * 1024;
 const IMAGE_RESPONSE_MAX = 16 * 1024 * 1024;

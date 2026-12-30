@@ -111,7 +111,7 @@ const recommendationChoice=z.object({title:name,scene:z.string().trim().max(200)
 const expectedPlan=z.object({planId:id,expectedRevision:revision}).strict();
 export const UI_WRITE_ARGS = {
   updateGarment:entityArgs.extend({patch:garmentPatch}),
-  updateWishlistItem:entityArgs.extend({patch:attributes.extend({assessment:assessmentSchema.optional()})}),
+  updateWishlistItem:entityArgs.extend({patch:attributes.extend({assessment:assessmentSchema.optional(),image:agentImageInput.nullable().optional()}).strict()}),
   updateOutfit:entityArgs.extend({patch:z.object({name:name.optional(),scene:z.string().trim().max(200).optional(),itemIds:items.optional(),layoutMembers:OutfitLayoutMembersSchema.nullable().optional(),favorite:z.boolean().optional(),coverImage:agentImageInput.nullable().optional()}).strict()}),
   deleteGarment:entityArgs,deleteWishlistItem:entityArgs,deleteOutfit:entityArgs,
   setPrimaryImage:imageArgs,deleteGarmentImage:imageArgs,
@@ -452,8 +452,55 @@ export async function writeUiAction(action: string, args: Dict, ctx: Ctx): Promi
         patch.aiAssessment=await verifiedAssessment(ctx,assessmentSchema.parse(patch.assessment));
         delete patch.assessment;
       }
+      const hasWishlistImagePatch = resource === "wishlist" && patch.image !== undefined;
+      const wishlistImagePatch = hasWishlistImagePatch ? patch.image as z.infer<typeof agentImageInput> | null : undefined;
+      if (hasWishlistImagePatch) {
+        if (!ctx.scopes.includes("images:read")) throw new WorkspaceApiError(403, "auth", "没有图片访问权限");
+        delete patch.image;
+      }
       const payload = mergeAttributes(entity,resource==="garments"?applyGarmentReviewPatch(entity.payload,patch):patch);
-      await update(ctx, resource, entity, payload);
+      const mutations: WorkspaceAssetMutation[] = [];
+      let commandId: string | undefined;
+      if (hasWishlistImagePatch) {
+        const oldImage = entity.assetRefs?.imageDataUrl;
+        if (wishlistImagePatch === null) {
+          if (oldImage) {
+            mutations.push({ kind: "remove", fieldName: "imageDataUrl" });
+            if (payload.imageProvenanceByAssetId !== undefined) {
+              const saved = { ...record(payload.imageProvenanceByAssetId) };
+              delete saved[oldImage.assetId];
+              payload.imageProvenanceByAssetId = saved;
+            }
+          }
+          delete payload.primaryImageAssetId;
+        } else {
+          const stage = ctx.stagedImage;
+          if (!stage) throw new WorkspaceApiError(500, "server", "种草图片上传准备失败");
+          commandId = stage.commandId;
+          if (wishlistImagePatch?.provenance?.kind === "ai_generated_outfit") {
+            invalid("种草商品图不能标作AI套装");
+          }
+          if (oldImage && payload.imageProvenanceByAssetId !== undefined) {
+            const saved = { ...record(payload.imageProvenanceByAssetId) };
+            delete saved[oldImage.assetId];
+            payload.imageProvenanceByAssetId = saved;
+          }
+          mutations.push(stage.mutation);
+          recordImageProvenance(payload, stage.assetId, wishlistImagePatch?.provenance);
+          delete payload.primaryImageAssetId;
+        }
+      }
+      if (commandId) {
+        committed(await ctx.command.update({
+          resource,
+          entityId: entity.id,
+          userId: ctx.userId,
+          deviceId: ctx.deviceId,
+          command: { expectedRevision: entity.revision, clientMutationId: commandId, payload, assetMutations: mutations },
+        }));
+      } else {
+        await update(ctx, resource, entity, payload, mutations);
+      }
       return { item: await readItem(ctx, resource, entity.id), syncVersion: await rev(ctx) };
     }
     case "updateOutfit": {

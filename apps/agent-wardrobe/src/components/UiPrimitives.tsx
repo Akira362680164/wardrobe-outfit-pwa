@@ -504,13 +504,24 @@ export function SmartImage({
 }) {
   const src = image ? (variant === 'original' ? image.originalUrl : image.thumbUrl) : '';
   const [failed, setFailed] = useState(false);
+  const [retryNonce, setRetryNonce] = useState(0);
   const [subject, setSubject] = useState<{ src: string; bounds: AlphaBounds; width: number; height: number } | null>(null);
   const [subjectFit, setSubjectFit] = useState<{ src: string; vars: SubjectFitVariables } | null>(null);
   const frameRef = useRef<HTMLDivElement | null>(null);
   const retriedRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     setFailed(false);
+    setRetryNonce(0);
+    retriedRef.current = null;
   }, [src]);
 
   useEffect(() => {
@@ -543,7 +554,13 @@ export function SmartImage({
     if (onRefreshSignature && retriedRef.current !== key) {
       retriedRef.current = key;
       setFailed(true);
-      void onRefreshSignature();
+      Promise.resolve(onRefreshSignature())
+        .then(() => {
+          if (!mountedRef.current) return;
+          setRetryNonce((n) => n + 1);
+          setFailed(false);
+        })
+        .catch(() => {});
       return;
     }
     setFailed(true);
@@ -560,7 +577,7 @@ export function SmartImage({
         <div ref={frameRef} className="smart-image-fit" data-alpha-bounds={subjectFit?.src === src ? 'true' : undefined}
           style={subjectFit?.src === src ? subjectFit.vars as React.CSSProperties : undefined}>
           <img
-            key={src}
+            key={`${src}#${retryNonce}`}
             src={src}
             alt={alt}
             loading="lazy"

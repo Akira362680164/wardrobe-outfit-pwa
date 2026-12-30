@@ -123,7 +123,7 @@ test('forwards new Stage 4 actions, 409/429 error codes, numeric Retry-After, an
   }
 });
 
-test('image-sized requests allowed only for the four registered upload actions', async () => {
+test('image-sized requests allowed only for the five registered upload actions', async () => {
   const saved = globalThis.fetch;
   const calls = [];
   globalThis.fetch = async (_url, init) => {
@@ -132,13 +132,13 @@ test('image-sized requests allowed only for the four registered upload actions',
   };
   try {
     const large = 'x'.repeat(130 * 1024);
-    for (const name of ['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem']) {
+    for (const name of ['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem', 'updateWishlistItem']) {
       assert.equal((await worker.fetch(make('/api/actions', { body: action(name, { image: large }) }), env)).status, 200, name);
     }
     for (const name of ['updateGarment', 'deletePackingList', 'updateImageProvenance', 'listWeatherOverrides']) {
       assert.equal((await worker.fetch(make('/api/actions', { body: action(name, { image: large }) }), env)).status, 413, name);
     }
-    assert.deepEqual(calls, ['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem']);
+    assert.deepEqual(calls, ['appendGarmentImage', 'createOutfit', 'updateOutfit', 'createWishlistItem', 'updateWishlistItem']);
   } finally {
     globalThis.fetch = saved;
   }

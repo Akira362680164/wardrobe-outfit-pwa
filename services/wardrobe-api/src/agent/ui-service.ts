@@ -17,12 +17,13 @@ import { prepareUiImage, stageUiImage, type StagedUiImage, UI_UPLOAD_ACTIONS, NO
 
 const writeActions = new Set<string>(UI_WRITE_ACTIONS);
 export const ALWAYS_IMAGE_WRITE_ACTIONS = new Set(["setPrimaryImage","deleteGarmentImage","appendGarmentImage","updateImageProvenance"]);
-export const OPTIONAL_IMAGE_WRITE_ACTIONS = new Set(["createOutfit","updateOutfit","createWishlistItem"]);
+export const OPTIONAL_IMAGE_WRITE_ACTIONS = new Set(["createOutfit","updateOutfit","createWishlistItem","updateWishlistItem"]);
 export const UI_IMAGE_WRITE_ACTIONS = ALWAYS_IMAGE_WRITE_ACTIONS;
 export function hasImagePayload(action:string,args:Record<string,unknown>):boolean {
   if(action==="createOutfit") return args.coverImage !== undefined && args.coverImage !== null;
   if(action==="updateOutfit") return Boolean(args.patch && typeof args.patch === "object" && !Array.isArray(args.patch) && (args.patch as Record<string,unknown>).coverImage !== undefined);
   if(action==="createWishlistItem") return args.image !== undefined && args.image !== null;
+  if(action==="updateWishlistItem") return Boolean(args.patch && typeof args.patch === "object" && !Array.isArray(args.patch) && (args.patch as Record<string,unknown>).image !== undefined);
   return ALWAYS_IMAGE_WRITE_ACTIONS.has(action);
 }
 export const uiMutationIdSchema = z.string().min(1).max(160).regex(/^[A-Za-z0-9._:-]+$/);
@@ -96,11 +97,14 @@ export async function executeUiAction(grants:PersonalAgentGrantService, grant:Pe
         throw new WorkspaceApiError(403,"auth",requiresImages?"没有所需图片写入权限":"授权无效或缺少写入权限");
       const parsed=action==="appendGarmentImage"?UI_WRITE_ARGS.appendGarmentImage.parse(args):
         action==="createWishlistItem"?UI_WRITE_ARGS.createWishlistItem.parse(args):
+        action==="updateWishlistItem"?UI_WRITE_ARGS.updateWishlistItem.parse(args):
         action==="updateOutfit"?UI_WRITE_ARGS.updateOutfit.parse(args):
         UI_WRITE_ARGS.createOutfit.parse(args);
       const image=action==="updateOutfit"
         ? ((parsed as z.infer<typeof UI_WRITE_ARGS.updateOutfit>).patch.coverImage ?? undefined)
-        : "image" in parsed?parsed.image:"coverImage" in parsed?parsed.coverImage:undefined;
+        : action==="updateWishlistItem"
+          ? ((parsed as z.infer<typeof UI_WRITE_ARGS.updateWishlistItem>).patch.image ?? undefined)
+          : "image" in parsed?parsed.image:"coverImage" in parsed?parsed.coverImage:undefined;
       if(image) {
         if(!assets)throw new WorkspaceApiError(503,"server","图片存储服务暂不可用");
         const prepared=await prepareUiImage(image);
@@ -108,12 +112,15 @@ export async function executeUiAction(grants:PersonalAgentGrantService, grant:Pe
         if(action==="updateOutfit") {
           const uo=parsed as z.infer<typeof UI_WRITE_ARGS.updateOutfit>;
           receiptArgs={...uo,patch:{...uo.patch,coverImage:digestMeta}};
+        } else if(action==="updateWishlistItem") {
+          const uw=parsed as z.infer<typeof UI_WRITE_ARGS.updateWishlistItem>;
+          receiptArgs={...uw,patch:{...uw.patch,image:digestMeta}};
         } else {
           const key=action==="createOutfit"?"coverImage":"image";
           receiptArgs={...parsed,[key]:digestMeta};
         }
-        stagedImage=await stageUiImage(assets,{userId,deviceId,entityType:action==="appendGarmentImage"?"garment":action==="createWishlistItem"?"wishlistItem":"outfit",
-          fieldName:action==="appendGarmentImage"?"referenceOutfitImage:"+randomUUID():action==="createWishlistItem"?"imageDataUrl":"coverImageDataUrl",image:prepared});
+        stagedImage=await stageUiImage(assets,{userId,deviceId,entityType:action==="appendGarmentImage"?"garment":(action==="createWishlistItem"||action==="updateWishlistItem")?"wishlistItem":"outfit",
+          fieldName:action==="appendGarmentImage"?"referenceOutfitImage:"+randomUUID():(action==="createWishlistItem"||action==="updateWishlistItem")?"imageDataUrl":"coverImageDataUrl",image:prepared});
       } else receiptArgs=parsed;
     }
     const data=await grants.uiWrite(grant,action,receiptArgs,clientId,(db,scopes,stepId)=>{

@@ -316,6 +316,12 @@ export interface WishlistItem {
   updatedAt: string;
 }
 
+export interface AgentImageInput {
+  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  base64: string;
+  provenance?: ImageProvenance;
+}
+
 export interface WishlistPatch {
   name?: string;
   category?: string;
@@ -328,7 +334,9 @@ export interface WishlistPatch {
   temperatureRange?: TemperatureRange | null;
   material?: string | null;
   price?: number | null;
+  productUrl?: string | null;
   notes?: string | null;
+  image?: AgentImageInput | null;
 }
 
 export interface WishlistFilter {

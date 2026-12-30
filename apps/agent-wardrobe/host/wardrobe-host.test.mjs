@@ -231,8 +231,8 @@ test('both private hosts forward the same personal grant', async () => {
 });
 
 
-test('all four explicitly registered image writes can carry a larger private JSON request',async()=>{
-  for(const action of ['appendGarmentImage','createOutfit','updateOutfit','createWishlistItem']){
+test('all five explicitly registered image writes can carry a larger private JSON request',async()=>{
+  for(const action of ['appendGarmentImage','createOutfit','updateOutfit','createWishlistItem','updateWishlistItem']){
     const {handler,calls}=fixture();
     const args={image:{mimeType:'image/png',base64:'a'.repeat(200000)}};
     const res=await handler(request(action,args));
